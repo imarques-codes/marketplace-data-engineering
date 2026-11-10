@@ -1,0 +1,20 @@
+
+# Ambiente virtual e arquivos gerados pelo Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# Credenciais e configurações privadas
+.env
+.env.*
+!.env.example
+
+# Arquivos locais das ferramentas
+.vscode/
+.idea/
+
+# Dados gerados e arquivos de execução
+dados/
+logs/
+*.log
