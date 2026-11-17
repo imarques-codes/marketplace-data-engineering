@@ -1,0 +1,125 @@
+
+name: Testar Armazenamento Criptografado
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar_criptografia:
+    name: Validar transferencia criptografada
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v7
+
+      - name: Configurar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Instalar biblioteca
+        run: python -m pip install cryptography==50.0.2
+
+      - name: Testar armazenamento no Databricks
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+        run: |
+          python - <<'PY'
+          import os
+
+          from cryptography.fernet import Fernet
+          from urllib.request import Request, urlopen
+
+          from src.autenticacao.criptografia_tokens import (
+              criptografar_tokens,
+              descriptografar_tokens
+          )
+
+          # Utilizo somente tokens ficticios e uma chave temporaria.
+          dados = {
+              "access_token": "access_ficticio",
+              "refresh_token": "refresh_ficticio",
+              "expires_in": 21600
+          }
+
+          chave = Fernet.generate_key()
+          conteudo_criptografado = criptografar_tokens(dados, chave)
+
+          id_execucao = os.environ["GITHUB_RUN_ID"]
+          tentativa = os.environ["GITHUB_RUN_ATTEMPT"]
+
+          caminho = (
+              "/Volumes/marketplace/bronze/arquivos_brutos/"
+              f"_teste_oauth_{id_execucao}_{tentativa}.enc"
+          )
+
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          url = f"{host}/api/2.0/fs/files{caminho}"
+
+          cabecalhos = {
+              "Authorization": f"Bearer {os.environ['DATABRICKS_TOKEN']}"
+          }
+
+          arquivo_criado = False
+
+          try:
+              # Envio apenas a versao criptografada para o Volume.
+              requisicao = Request(
+                  f"{url}?overwrite=false",
+                  data=conteudo_criptografado,
+                  headers={
+                      **cabecalhos,
+                      "Content-Type": "application/octet-stream"
+                  },
+                  method="PUT"
+              )
+
+              with urlopen(requisicao, timeout=30) as resposta:
+                  if resposta.status != 204:
+                      raise RuntimeError("Upload nao confirmado.")
+
+              arquivo_criado = True
+              print("Upload criptografado: OK")
+
+              # Recupero o arquivo e verifico sua integridade.
+              requisicao = Request(url, headers=cabecalhos)
+
+              with urlopen(requisicao, timeout=30) as resposta:
+                  conteudo_recebido = resposta.read()
+
+              if conteudo_recebido != conteudo_criptografado:
+                  raise RuntimeError("Conteudo recebido diferente.")
+
+              dados_recuperados = descriptografar_tokens(
+                  conteudo_recebido,
+                  chave
+              )
+
+              if dados_recuperados != dados:
+                  raise RuntimeError("Dados recuperados diferentes.")
+
+              print("Download criptografado: OK")
+              print("Descriptografia e integridade: OK")
+
+          finally:
+              # Excluo somente o arquivo deste teste.
+              if arquivo_criado:
+                  requisicao = Request(
+                      url,
+                      headers=cabecalhos,
+                      method="DELETE"
+                  )
+
+                  with urlopen(requisicao, timeout=30) as resposta:
+                      if resposta.status != 204:
+                          raise RuntimeError("Limpeza nao confirmada.")
+
+                  print("Arquivo temporario removido: OK")
+          PY
