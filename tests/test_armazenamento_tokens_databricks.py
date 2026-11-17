@@ -1,6 +1,7 @@
 
 import os
 import unittest
+import json
 
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError
@@ -89,7 +90,80 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
                 armazenamento.carregar_arquivo_criptografado(
                     "inexistente.enc"
                 )
+    def test_listar_arquivos_com_paginacao(self):
+        # Simulo duas páginas para confirmar que recupero todos os arquivos criptografados do diretório.
+        primeira_pagina = {
+            "contents": [
+                {
+                    "name": "oauth_versao_1.enc",
+                    "is_directory": False
+                },
+                {
+                    "name": "arquivo.txt",
+                    "is_directory": False
+                },
+                {
+                    "name": "pasta.enc",
+                    "is_directory": True
+                }
+            ],
+            "next_page_token": "pagina_2"
+        }
 
+        segunda_pagina = {
+            "contents": [
+                {
+                    "name": "oauth_versao_2.enc",
+                    "is_directory": False
+                }
+            ]
+        }
+
+        respostas = []
+
+        for pagina in (primeira_pagina, segunda_pagina):
+            resposta = MagicMock()
+            resposta.__enter__.return_value.read.return_value = (
+                json.dumps(pagina).encode("utf-8")
+            )
+            respostas.append(resposta)
+
+        with patch.object(
+            armazenamento,
+            "urlopen",
+            side_effect=respostas
+        ) as requisicao:
+            arquivos = armazenamento.listar_arquivos_criptografados()
+
+        self.assertEqual(
+            arquivos,
+            ["oauth_versao_1.enc", "oauth_versao_2.enc"]
+        )
+
+        self.assertEqual(requisicao.call_count, 2)
+
+        segunda_requisicao = requisicao.call_args_list[1].args[0]
+
+        self.assertIn(
+            "page_token=pagina_2",
+            segunda_requisicao.full_url
+        )
+
+    def test_listar_diretorio_vazio(self):
+        # Confirmo que uma pasta sem arquivos retorna uma lista vazia, sem provocar erro.
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            b'{"contents": []}'
+        )
+
+        with patch.object(
+            armazenamento,
+            "urlopen",
+            return_value=resposta
+        ):
+            arquivos = armazenamento.listar_arquivos_criptografados()
+
+        self.assertEqual(arquivos, [])
 
 if __name__ == "__main__":
     unittest.main()

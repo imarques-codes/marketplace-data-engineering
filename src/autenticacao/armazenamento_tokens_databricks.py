@@ -1,10 +1,11 @@
 
 import os
 import re
+import json
 
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
-
+from urllib.parse import urlencode
 
 PASTA_CONTROLE = (
     "/Volumes/marketplace/bronze/arquivos_brutos/"
@@ -90,7 +91,6 @@ def carregar_arquivo_criptografado(nome_arquivo):
             raise FileNotFoundError(
                 "Arquivo criptografado não encontrado."
             ) from None
-
         raise RuntimeError(
             f"Falha ao recuperar arquivo. HTTP {erro.code}."
         ) from None
@@ -99,3 +99,69 @@ def carregar_arquivo_criptografado(nome_arquivo):
         raise RuntimeError(
             "Falha de comunicação ao recuperar arquivo."
         ) from None
+
+def listar_arquivos_criptografados():
+    # Consulto os arquivos protegidos armazenados no Volume, sem acessar o conteúdo dos tokens.
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais de acesso ao Databricks não configuradas."
+        )
+
+    url_base = (
+        f"{host}/api/2.0/fs/directories"
+        f"{PASTA_CONTROLE}/"
+    )
+
+    nomes_arquivos = []
+    proxima_pagina = None
+
+    while True:
+        url = url_base
+
+        if proxima_pagina:
+            url += "?" + urlencode({
+                "page_token": proxima_pagina
+            })
+
+        requisicao = Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json"
+            },
+            method="GET"
+        )
+
+        try:
+            with urlopen(requisicao, timeout=30) as resposta:
+                dados = json.load(resposta)
+
+        except HTTPError as erro:
+            raise RuntimeError(
+                f"Falha ao listar arquivos. HTTP {erro.code}."
+            ) from None
+
+        except (URLError, TimeoutError, ValueError):
+            raise RuntimeError(
+                "Falha ao consultar os arquivos do Databricks."
+            ) from None
+
+        if not isinstance(dados, dict):
+            raise RuntimeError("Resposta inválida do Databricks.")
+
+        for arquivo in dados.get("contents", []):
+            if (
+                not arquivo.get("is_directory", False)
+                and arquivo.get("name", "").endswith(".enc")
+            ):
+                nomes_arquivos.append(arquivo["name"])
+
+        proxima_pagina = dados.get("next_page_token")
+
+        if not proxima_pagina:
+            break
+
+    return nomes_arquivos
