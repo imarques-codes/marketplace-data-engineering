@@ -438,6 +438,106 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
 
         requisicao.assert_not_called()
 
+    def test_salvar_registro_confirmacao(self):
+        # Simulo a gravação de uma revisão e verifico se o arquivo não poderá ser sobrescrito.
+        registro = {
+            "revisao": 2,
+            "manifesto": (
+                "manifesto_20261118T110000000000Z_"
+                "bbbbbbbbbbbbbbbb.json"
+            )
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.status = 204
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ) as requisicao:
+                nome = armazenamento.salvar_registro_confirmacao(
+                    registro
+                )
+
+        self.assertEqual(
+            nome,
+            "confirmacao_000000000002.json"
+        )
+
+        objeto_requisicao = requisicao.call_args.args[0]
+
+        self.assertEqual(objeto_requisicao.get_method(), "PUT")
+        self.assertIn(
+            "overwrite=false",
+            objeto_requisicao.full_url
+        )
+        self.assertEqual(
+            json.loads(objeto_requisicao.data),
+            registro
+        )
+
+    def test_rejeitar_confirmacao_duplicada(self):
+        # Confirmo que um conflito na gravação não será interpretado como sucesso.
+        registro = {
+            "revisao": 2,
+            "manifesto": (
+                "manifesto_20261118T110000000000Z_"
+                "bbbbbbbbbbbbbbbb.json"
+            )
+        }
+
+        erro = HTTPError(
+            "https://teste.cloud.databricks.com",
+            409,
+            "Conflict",
+            None,
+            None
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                side_effect=erro
+            ):
+                with self.assertRaises(RuntimeError):
+                    armazenamento.salvar_registro_confirmacao(
+                        registro
+                    )
+
+    def test_impedir_credenciais_na_confirmacao(self):
+        # Rejeito informações sensíveis antes de realizar qualquer requisição.
+        registro = {
+            "revisao": 2,
+            "manifesto": (
+                "manifesto_20261118T110000000000Z_"
+                "bbbbbbbbbbbbbbbb.json"
+            ),
+            "refresh_token": "token_ficticio"
+        }
+
+        with patch.object(
+            armazenamento,
+            "urlopen"
+        ) as requisicao:
+            with self.assertRaises(ValueError):
+                armazenamento.salvar_registro_confirmacao(
+                    registro
+                )
+
+        requisicao.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()

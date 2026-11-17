@@ -3,6 +3,7 @@ import os
 import re
 import json
 
+from src.autenticacao.confirmacao_oauth import preparar_confirmacao
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
@@ -355,3 +356,70 @@ def carregar_manifesto_versionado(nome_manifesto):
         ) from None
 
     return manifesto
+
+def salvar_registro_confirmacao(confirmacao):
+    # Valido os campos antes de preparar o registro que será armazenado no Databricks.
+    if (
+        not isinstance(confirmacao, dict)
+        or set(confirmacao) != {"revisao", "manifesto"}
+    ):
+        raise ValueError("Registro de confirmação inválido.")
+
+    registro = preparar_confirmacao(
+        confirmacao["manifesto"],
+        confirmacao["revisao"]
+    )
+
+    # Utilizo o número da revisão para criar um arquivo independente das confirmações anteriores.
+    nome_arquivo = (
+        f"confirmacao_{registro['revisao']:012d}.json"
+    )
+
+    conteudo = json.dumps(
+        registro,
+        ensure_ascii=False,
+        sort_keys=True
+    ).encode("utf-8")
+
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais de acesso ao Databricks não configuradas."
+        )
+
+    url = (
+        f"{host}/api/2.0/fs/files"
+        f"{PASTA_CONTROLE}/{nome_arquivo}"
+        "?overwrite=false"
+    )
+
+    requisicao = Request(
+        url,
+        data=conteudo,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json"
+        },
+        method="PUT"
+    )
+
+    try:
+        with urlopen(requisicao, timeout=30) as resposta:
+            if resposta.status != 204:
+                raise RuntimeError(
+                    "Gravação da confirmação não confirmada."
+                )
+
+    except HTTPError as erro:
+        raise RuntimeError(
+            f"Falha ao salvar confirmação OAuth. HTTP {erro.code}."
+        ) from None
+
+    except (URLError, TimeoutError):
+        raise RuntimeError(
+            "Falha de conexão ao salvar confirmação OAuth."
+        ) from None
+
+    return nome_arquivo
