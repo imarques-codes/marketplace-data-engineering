@@ -645,5 +645,123 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
 
         requisicao.assert_not_called()
 
+    def test_listar_revisoes_com_paginacao(self):
+        # Simulo duas páginas e verifico se recupero todas as revisões em ordem crescente.
+        paginas = [
+            {
+                "contents": [
+                    {
+                        "name": "confirmacao_000000000003.json",
+                        "is_directory": False
+                    },
+                    {
+                        "name": "manifesto_oauth.json",
+                        "is_directory": False
+                    }
+                ],
+                "next_page_token": "pagina_2"
+            },
+            {
+                "contents": [
+                    {
+                        "name": "confirmacao_000000000001.json",
+                        "is_directory": False
+                    },
+                    {
+                        "name": "confirmacao_000000000002.json",
+                        "is_directory": False
+                    }
+                ]
+            }
+        ]
+
+        respostas = []
+
+        for pagina in paginas:
+            resposta = MagicMock()
+            resposta.__enter__.return_value.read.return_value = (
+                json.dumps(pagina).encode("utf-8")
+            )
+            respostas.append(resposta)
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                side_effect=respostas
+            ) as requisicao:
+                revisoes = armazenamento.listar_revisoes_confirmadas()
+
+        self.assertEqual(revisoes, [1, 2, 3])
+        self.assertEqual(requisicao.call_count, 2)
+
+        segunda_requisicao = requisicao.call_args_list[1].args[0]
+
+        self.assertIn(
+            "page_token=pagina_2",
+            segunda_requisicao.full_url
+        )
+
+    def test_rejeitar_revisoes_duplicadas_no_diretorio(self):
+        # Impedo que arquivos duplicados sejam aceitos como registros independentes de confirmação.
+        pagina = {
+            "contents": [
+                {
+                    "name": "confirmacao_000000000002.json",
+                    "is_directory": False
+                },
+                {
+                    "name": "confirmacao_000000000002.json",
+                    "is_directory": False
+                }
+            ]
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            json.dumps(pagina).encode("utf-8")
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ):
+                with self.assertRaises(RuntimeError):
+                    armazenamento.listar_revisoes_confirmadas()
+
+    def test_listar_revisoes_diretorio_vazio(self):
+        # Confirmo que a ausência de confirmações retorna uma lista vazia.
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            b'{"contents": []}'
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ):
+                revisoes = armazenamento.listar_revisoes_confirmadas()
+
+        self.assertEqual(revisoes, [])
+
 if __name__ == "__main__":
     unittest.main()

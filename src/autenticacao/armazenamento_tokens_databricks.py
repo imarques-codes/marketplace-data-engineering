@@ -496,3 +496,97 @@ def carregar_registro_confirmacao(revisao):
         ) from None
 
     return registro
+
+def listar_revisoes_confirmadas():
+    # Consulto o diretório de controle para descobrir quais revisões OAuth estão armazenadas.
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais do Databricks não configuradas."
+        )
+
+    url_base = (
+        f"{host}/api/2.0/fs/directories"
+        f"{PASTA_CONTROLE}/"
+    )
+
+    revisoes = set()
+    proxima_pagina = None
+
+    while True:
+        url = url_base
+
+        if proxima_pagina:
+            url += "?" + urlencode({
+                "page_token": proxima_pagina
+            })
+
+        requisicao = Request(
+            url,
+            headers={"Authorization": f"Bearer {token}"},
+            method="GET"
+        )
+
+        try:
+            with urlopen(requisicao, timeout=30) as resposta:
+                dados = json.load(resposta)
+
+        except HTTPError as erro:
+            raise RuntimeError(
+                f"Falha ao listar confirmações. HTTP {erro.code}."
+            ) from None
+
+        except (URLError, TimeoutError, ValueError):
+            raise RuntimeError(
+                "Falha ao consultar confirmações OAuth."
+            ) from None
+
+        if (
+            not isinstance(dados, dict)
+            or not isinstance(dados.get("contents", []), list)
+        ):
+            raise RuntimeError(
+                "Resposta inválida do Databricks."
+            )
+
+        for arquivo in dados.get("contents", []):
+            if not isinstance(arquivo, dict):
+                raise RuntimeError("Entrada inválida no diretório.")
+
+            if arquivo.get("is_directory", False):
+                continue
+
+            nome = arquivo.get("name", "")
+
+            if not isinstance(nome, str):
+                raise RuntimeError("Nome de arquivo inválido.")
+
+            correspondencia = re.fullmatch(
+                r"confirmacao_(\d{12})\.json",
+                nome
+            )
+
+            if correspondencia:
+                revisao = int(correspondencia.group(1))
+
+                if revisao < 1 or revisao in revisoes:
+                    raise RuntimeError(
+                        "Revisão OAuth inválida ou duplicada."
+                    )
+
+                revisoes.add(revisao)
+
+        proxima_pagina = dados.get("next_page_token")
+
+        if not proxima_pagina:
+            break
+
+        if not isinstance(proxima_pagina, str):
+            raise RuntimeError(
+                "Paginação inválida do Databricks."
+            )
+
+    # Retorno as revisões em ordem crescente. A validação do conteúdo será realizada depois.
+    return sorted(revisoes)
