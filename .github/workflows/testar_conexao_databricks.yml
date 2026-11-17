@@ -1,0 +1,81 @@
+
+name: Testar Conexao Databricks
+
+# Valido a autenticacao do GitHub Actions no Databricks antes de automatizar o processamento real.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testar_conexao:
+    name: Validar acesso ao Job
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      - name: Configurar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Consultar Job do Databricks
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+
+        run: |
+          python - <<'PY'
+          import json
+          import os
+
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          # Recupero a credencial protegida pelo GitHub Actions.
+          token = os.getenv("DATABRICKS_TOKEN")
+
+          if not token:
+              raise SystemExit(
+                  "Secret DATABRICKS_TOKEN nao configurado."
+              )
+
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          id_job = "393987288178277"
+
+          # Consulto somente os metadados do Job.
+          endereco = f"{host}/api/2.2/jobs/get?job_id={id_job}"
+
+          requisicao = Request(
+              endereco,
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/json"
+              }
+          )
+
+          try:
+              with urlopen(requisicao, timeout=30) as resposta:
+                  dados = json.load(resposta)
+
+          except HTTPError as erro:
+              raise SystemExit(
+                  f"Consulta ao Databricks falhou. HTTP {erro.code}."
+              ) from None
+
+          except (URLError, TimeoutError, ValueError) as erro:
+              raise SystemExit(
+                  f"Falha na consulta: {type(erro).__name__}"
+              ) from None
+
+          if str(dados.get("job_id")) != id_job:
+              raise SystemExit(
+                  "O Job retornado nao corresponde ao esperado."
+              )
+
+          print("Autenticacao Databricks: OK")
+          print("Job ID:", dados["job_id"])
+          print("Nome:", dados.get("settings", {}).get("name"))
+          print("Nenhuma execucao foi iniciada.")
+          PY
