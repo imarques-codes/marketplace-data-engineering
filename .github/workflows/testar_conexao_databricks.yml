@@ -1,5 +1,80 @@
 
-      # Verifico o acesso aos diretórios usados na camada Bronze.
+name: Testar Conexao Databricks
+
+# Executo as verificacoes manualmente antes de automatizar o pipeline completo.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testar_conexao:
+    name: Validar acesso ao Job
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      - name: Configurar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # Verifico a autenticacao e o acesso ao Job.
+      - name: Consultar Job do Databricks
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          token = os.getenv("DATABRICKS_TOKEN")
+
+          if not token:
+              raise SystemExit(
+                  "Secret DATABRICKS_TOKEN nao configurado."
+              )
+
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          id_job = "393987288178277"
+          url = f"{host}/api/2.2/jobs/get?job_id={id_job}"
+
+          requisicao = Request(
+              url,
+              headers={
+                  "Authorization": f"Bearer {token}",
+                  "Accept": "application/json"
+              }
+          )
+
+          try:
+              with urlopen(requisicao, timeout=30) as resposta:
+                  dados = json.load(resposta)
+
+          except HTTPError as erro:
+              raise SystemExit(
+                  f"Falha na consulta do Job. HTTP {erro.code}."
+              ) from None
+
+          except (URLError, TimeoutError, ValueError) as erro:
+              raise SystemExit(
+                  f"Erro de comunicacao: {type(erro).__name__}"
+              ) from None
+
+          if str(dados.get("job_id")) != id_job:
+              raise SystemExit("Job inesperado.")
+
+          print("Autenticacao Databricks: OK")
+          print("Job ID:", dados["job_id"])
+          print("Nome:", dados.get("settings", {}).get("name"))
+          print("Nenhuma execucao foi iniciada.")
+          PY
+
+      # Verifico o acesso aos diretorios da camada Bronze.
       - name: Verificar acesso aos Volumes
         env:
           DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
@@ -30,7 +105,9 @@
               try:
                   with urlopen(requisicao, timeout=30) as resposta:
                       if resposta.status != 200:
-                          raise SystemExit("Resposta inesperada da API.")
+                          raise SystemExit(
+                              "Resposta inesperada da API."
+                          )
 
               except HTTPError as erro:
                   raise SystemExit(
