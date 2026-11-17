@@ -123,3 +123,83 @@ jobs:
 
           print("Acesso de leitura aos diretorios validado.")
           PY
+
+          
+      # Testo a escrita no Volume sem alterar os dados do pipeline.
+      - name: Validar escrita no Volume
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          token = os.environ["DATABRICKS_TOKEN"]
+          id_execucao = os.environ["GITHUB_RUN_ID"]
+          tentativa = os.environ["GITHUB_RUN_ATTEMPT"]
+
+          caminho = (
+              "/Volumes/marketplace/bronze/arquivos_brutos/"
+              f"_teste_github_{id_execucao}_{tentativa}.txt"
+          )
+
+          url = f"{host}/api/2.0/fs/files{caminho}"
+          cabecalhos = {
+              "Authorization": f"Bearer {token}"
+          }
+
+          arquivo_criado = False
+
+          try:
+              # Crio um arquivo temporario sem sobrescrever arquivos existentes.
+              requisicao = Request(
+                  f"{url}?overwrite=false",
+                  data=b"Teste de escrita GitHub Actions.",
+                  headers={
+                      **cabecalhos,
+                      "Content-Type": "application/octet-stream"
+                  },
+                  method="PUT"
+              )
+
+              with urlopen(requisicao, timeout=30) as resposta:
+                  if resposta.status != 204:
+                      raise RuntimeError("Upload nao confirmado.")
+
+              arquivo_criado = True
+              print("Upload de teste: OK")
+
+              # Confirmo que o arquivo foi armazenado.
+              requisicao = Request(
+                  url,
+                  headers=cabecalhos,
+                  method="HEAD"
+              )
+
+              with urlopen(requisicao, timeout=30) as resposta:
+                  if resposta.status != 200:
+                      raise RuntimeError("Arquivo nao encontrado.")
+
+              print("Verificacao do arquivo: OK")
+
+          finally:
+              # Removo somente o arquivo criado nesta execucao.
+              if arquivo_criado:
+                  requisicao = Request(
+                      url,
+                      headers=cabecalhos,
+                      method="DELETE"
+                  )
+
+                  with urlopen(requisicao, timeout=30) as resposta:
+                      if resposta.status != 204:
+                          raise RuntimeError("Limpeza nao confirmada.")
+
+                  print("Arquivo temporario removido: OK")
+
+          print("Acesso de escrita ao Volume validado.")
+          PY
+
