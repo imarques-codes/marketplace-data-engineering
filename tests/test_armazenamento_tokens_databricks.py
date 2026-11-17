@@ -164,6 +164,82 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
             arquivos = armazenamento.listar_arquivos_criptografados()
 
         self.assertEqual(arquivos, [])
+    def test_carregar_manifesto_valido(self):
+        # Simulo um manifesto remoto válido para confirmar
+        # que consigo identificar a versão ativa.
+        manifesto = {
+            "versao_ativa": (
+                "oauth_20261118T110000000000Z_bbbbbbbbbbbbbbbb.enc"
+            ),
+            "versao_anterior": None,
+            "confirmado_em_utc": "2026-11-18T11:00:00+00:00"
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            json.dumps(manifesto).encode("utf-8")
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ):
+                resultado = armazenamento.carregar_manifesto_remoto()
+
+        self.assertEqual(resultado, manifesto)
+
+    def test_manifesto_remoto_inexistente(self):
+        # Confirmo que um manifesto ainda não publicado é identificado corretamente pelo sistema.
+        erro = HTTPError(
+            "https://teste.cloud.databricks.com",
+            404,
+            "Not Found",
+            None,
+            None
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                side_effect=erro
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    armazenamento.carregar_manifesto_remoto()
+
+    def test_rejeitar_manifesto_remoto_invalido(self):
+        # Rejeito um manifesto que não identifica corretamente a versão ativa dos tokens.
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            b'{"versao_ativa": "../token_oauth.json"}'
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ):
+                with self.assertRaises(RuntimeError):
+                    armazenamento.carregar_manifesto_remoto()
+
 
 if __name__ == "__main__":
     unittest.main()

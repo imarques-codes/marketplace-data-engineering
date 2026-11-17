@@ -6,6 +6,7 @@ import json
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
+from src.autenticacao.manifesto_oauth import identificar_versao_ativa
 
 PASTA_CONTROLE = (
     "/Volumes/marketplace/bronze/arquivos_brutos/"
@@ -165,3 +166,57 @@ def listar_arquivos_criptografados():
             break
 
     return nomes_arquivos
+
+def carregar_manifesto_remoto():
+    # Consulto o manifesto que identifica a versão ativa dos tokens OAuth no Databricks.
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais de acesso ao Databricks não configuradas."
+        )
+
+    url = (
+        f"{host}/api/2.0/fs/files"
+        f"{PASTA_CONTROLE}/manifesto_oauth.json"
+    )
+
+    requisicao = Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}"
+        },
+        method="GET"
+    )
+
+    try:
+        with urlopen(requisicao, timeout=30) as resposta:
+            conteudo = resposta.read()
+
+    except HTTPError as erro:
+        if erro.code == 404:
+            raise FileNotFoundError(
+                "Manifesto OAuth ainda não encontrado no Databricks."
+            ) from None
+
+        raise RuntimeError(
+            f"Falha ao consultar manifesto OAuth. HTTP {erro.code}."
+        ) from None
+
+    except (URLError, TimeoutError):
+        raise RuntimeError(
+            "Falha de conexão ao consultar manifesto OAuth."
+        ) from None
+
+    # Valido a estrutura recebida antes de permitir que outra etapa utilize a versão indicada.
+    try:
+        manifesto = json.loads(conteudo.decode("utf-8"))
+        identificar_versao_ativa(manifesto)
+
+    except (ValueError, UnicodeDecodeError, TypeError):
+        raise RuntimeError(
+            "Manifesto OAuth remoto inválido."
+        ) from None
+
+    return manifesto
