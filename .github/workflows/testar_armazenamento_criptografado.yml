@@ -50,7 +50,32 @@ jobs:
               "expires_in": 21600
           }
 
-          chave = os.environ["CHAVE_CRIPTOGRAFIA_OAUTH"].encode("ascii")
+          
+          # Verifico o formato da chave sem revelar seu conteúdo.
+          valor_chave = os.getenv("CHAVE_CRIPTOGRAFIA_OAUTH", "")
+
+          print("Secret recebido:", bool(valor_chave))
+          print("Comprimento correto:", len(valor_chave) == 44)
+          print(
+              "Prefixo indevido:",
+              valor_chave.startswith("CHAVE_CRIPTOGRAFIA_OAUTH=")
+          )
+          print(
+              "Espacos nas extremidades:",
+              valor_chave != valor_chave.strip()
+          )
+
+          try:
+              chave = valor_chave.encode("ascii")
+              Fernet(chave)
+
+          except (ValueError, UnicodeEncodeError):
+              raise SystemExit(
+                  "Formato da chave OAuth invalido."
+              ) from None
+
+          print("Formato Fernet: VALIDO")
+
           conteudo_criptografado = criptografar_tokens(dados, chave)
 
           id_execucao = os.environ["GITHUB_RUN_ID"]
