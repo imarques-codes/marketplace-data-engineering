@@ -1,29 +1,39 @@
 
 name: Marketplace Pipeline Diario
 
-# Por enquanto, mantenho a execucao manual.
-# O agendamento das 05h sera configurado depois.
+# Mantenho a execução manual enquanto valido o ambiente de automação antes da produção.
 on:
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# Impedo a execucao simultanea de workflows que utilizarem este mesmo grupo de controle.
+# Evito execuções simultâneas que utilizem o mesmo grupo de controle OAuth.
 concurrency:
   group: marketplace-oauth-producao
   cancel-in-progress: false
 
 jobs:
-  validar_concorrencia:
-    name: Validar execucao exclusiva
+  validar_ambiente:
+    name: Validar ambiente e testes automatizados
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 15
 
     steps:
-      # Simulo uma tarefa para verificar o controle sem acessar o Mercado Livre ou Databricks.
-      - name: Simular processamento
-        run: |
-          echo "Inicio do teste de concorrencia"
-          sleep 30
-          echo "Processamento de teste concluido"
+      # Recupero o código publicado no repositório.
+      - name: Baixar codigo do projeto
+        uses: actions/checkout@v6
+
+      # Preparo a mesma versão principal do Python utilizada durante o desenvolvimento local.
+      - name: Configurar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      # Instalo as dependências declaradas no projeto.
+      - name: Instalar dependencias
+        run: python -m pip install -r requirements.txt
+
+      # Valido o projeto sem executar a ingestão real.
+      - name: Executar testes automatizados
+        run: python -m unittest discover -s tests -p "test_*.py" -q
