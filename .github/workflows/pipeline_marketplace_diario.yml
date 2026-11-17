@@ -45,3 +45,17 @@ jobs:
       # Confirmo que a CLI está disponível no ambiente, sem acessar o workspace ou utilizar credenciais.
       - name: Verificar Databricks CLI
         run: databricks version
+
+      # Confirmo que o GitHub Actions consegue autenticar no workspace sem iniciar nenhum processamento.
+      - name: Validar autenticacao Databricks
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: |
+          if [ -z "$DATABRICKS_TOKEN" ]; then
+            echo "Secret DATABRICKS_TOKEN não configurado."
+            exit 1
+          fi
+
+          databricks current-user me > /dev/null
+          echo "Autenticacao com Databricks validada."
