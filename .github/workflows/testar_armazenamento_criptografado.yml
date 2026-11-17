@@ -76,6 +76,21 @@ jobs:
 
           print("Formato Fernet: VALIDO")
 
+          # Comparo a identidade das chaves sem revelar o valor utilizado para criptografar os tokens.
+          import base64
+          import hashlib
+          import hmac
+
+          chave_binaria = base64.urlsafe_b64decode(chave)
+
+          identificador = hmac.new(
+              chave_binaria,
+              b"marketplace-oauth-verificacao-v1",
+              hashlib.sha256
+          ).hexdigest()[:16]
+
+          print("Identificador GitHub:", identificador)
+
           conteudo_criptografado = criptografar_tokens(dados, chave)
 
           id_execucao = os.environ["GITHUB_RUN_ID"]
