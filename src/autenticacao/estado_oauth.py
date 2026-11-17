@@ -76,3 +76,34 @@ def obter_referencia_oauth_ativa():
         "manifesto": confirmacao["manifesto"],
         "arquivo_token": nome_token
     }
+
+def validar_estado_antes_da_renovacao(referencia_esperada):
+    # Verifico se a referência recebida possui os campos necessários para comparar o estado.
+    campos_esperados = {
+        "revisao",
+        "manifesto",
+        "arquivo_token"
+    }
+
+    if (
+        not isinstance(referencia_esperada, dict)
+        or set(referencia_esperada) != campos_esperados
+    ):
+        raise ValueError("Referência OAuth esperada inválida.")
+
+    # Consulto novamente o estado remoto para evitar renovar tokens a partir de uma revisão desatualizada.
+    referencia_atual = obter_referencia_oauth_ativa()
+
+    if referencia_atual != referencia_esperada:
+        raise RuntimeError(
+            "O estado OAuth foi alterado por outra execução. "
+            "A renovação deve ser interrompida."
+        )
+
+    revisao = referencia_atual["revisao"]
+
+    if type(revisao) is not int or not 1 <= revisao < 999999999999:
+        raise RuntimeError("Revisão OAuth inválida.")
+
+    # Retorno o número da próxima revisão somente quando o estado remoto permanece consistente.
+    return revisao + 1

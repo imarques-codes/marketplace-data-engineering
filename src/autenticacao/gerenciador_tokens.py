@@ -83,9 +83,15 @@ def salvar_tokens(dados_token):
         if caminho_temporario is not None:
             caminho_temporario.unlink(missing_ok=True)
 
+def renovar_token(dados_token, persistir_tokens=None):
+    # Mantenho a gravação local como padrão e permito utilizar outro armazenamento na execução em nuvem.
+    if persistir_tokens is None:
+        persistir_tokens = salvar_tokens
 
-def renovar_token(dados_token):
-    # Priorizo as variáveis de ambiente para permitir a autenticação na nuvem, mantendo o .env no ambiente local.
+    if not callable(persistir_tokens):
+        raise ValueError("Função de persistência OAuth inválida.")
+
+    # Priorizo as variáveis de ambiente e mantenho o arquivo .env como alternativa no ambiente local.
     configuracoes = dotenv_values(ARQUIVO_CONFIGURACAO)
 
     id_aplicacao = (
@@ -161,8 +167,8 @@ def renovar_token(dados_token):
 
     novos_tokens["obtido_em"] = datetime.now(timezone.utc).isoformat()
 
-    # Atualizo o Access Token e o Refresh Token em conjunto.
-    salvar_tokens(novos_tokens)
+    # Persisto as duas credenciais antes de considerar a renovação concluída.
+    persistir_tokens(novos_tokens)
 
     print("Access Token renovado com sucesso.")
     print("Novo Refresh Token armazenado.")

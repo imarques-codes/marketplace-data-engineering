@@ -141,6 +141,87 @@ class TestEstadoOAuth(unittest.TestCase):
         self.confirmacao.assert_called_once_with(2)
         self.arquivo.assert_not_called()
 
+    def test_validar_estado_atualizado(self):
+        # Confirmo que posso avançar quando a referência
+        # local corresponde ao estado remoto.
+        referencia = {
+            "revisao": 2,
+            "manifesto": self.nome_manifesto,
+            "arquivo_token": self.nome_token
+        }
+
+        with patch.object(
+            estado_oauth,
+            "obter_referencia_oauth_ativa",
+            return_value=referencia
+        ):
+            proxima_revisao = (
+                estado_oauth.validar_estado_antes_da_renovacao(
+                    referencia
+                )
+            )
+
+        self.assertEqual(proxima_revisao, 3)
+
+    def test_rejeitar_estado_desatualizado(self):
+        # Interrompo a renovação quando outra execução
+        # já publicou uma revisão mais recente.
+        referencia_antiga = {
+            "revisao": 2,
+            "manifesto": self.nome_manifesto,
+            "arquivo_token": self.nome_token
+        }
+
+        referencia_remota = {
+            **referencia_antiga,
+            "revisao": 3
+        }
+
+        with patch.object(
+            estado_oauth,
+            "obter_referencia_oauth_ativa",
+            return_value=referencia_remota
+        ):
+            with self.assertRaises(RuntimeError):
+                estado_oauth.validar_estado_antes_da_renovacao(
+                    referencia_antiga
+                )
+
+    def test_rejeitar_referencia_incompleta(self):
+        # Não consulto o Databricks quando a referência recebida não possui todos os campos.
+        referencia = {
+            "revisao": 2,
+            "manifesto": self.nome_manifesto
+        }
+
+        with patch.object(
+            estado_oauth,
+            "obter_referencia_oauth_ativa"
+        ) as consulta:
+            with self.assertRaises(ValueError):
+                estado_oauth.validar_estado_antes_da_renovacao(
+                    referencia
+                )
+
+        consulta.assert_not_called()
+
+    def test_rejeitar_revisao_no_limite(self):
+        # Impedo que uma revisão ultrapasse o limite permitido para os nomes dos arquivos.
+        referencia = {
+            "revisao": 999999999999,
+            "manifesto": self.nome_manifesto,
+            "arquivo_token": self.nome_token
+        }
+
+        with patch.object(
+            estado_oauth,
+            "obter_referencia_oauth_ativa",
+            return_value=referencia
+        ):
+            with self.assertRaises(RuntimeError):
+                estado_oauth.validar_estado_antes_da_renovacao(
+                    referencia
+                )
 
 if __name__ == "__main__":
     unittest.main()
