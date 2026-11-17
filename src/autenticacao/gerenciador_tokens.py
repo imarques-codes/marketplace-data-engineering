@@ -85,11 +85,19 @@ def salvar_tokens(dados_token):
 
 
 def renovar_token(dados_token):
-    # Recupero as credenciais necessárias para solicitar a renovação.
+    # Priorizo as variáveis de ambiente para permitir a autenticação na nuvem, mantendo o .env no ambiente local.
     configuracoes = dotenv_values(ARQUIVO_CONFIGURACAO)
 
-    id_aplicacao = configuracoes.get("MERCADO_LIVRE_ID_APLICACAO")
-    segredo_aplicacao = configuracoes.get("MERCADO_LIVRE_SEGREDO_APLICACAO")
+    id_aplicacao = (
+        os.getenv("MERCADO_LIVRE_ID_APLICACAO")
+        or configuracoes.get("MERCADO_LIVRE_ID_APLICACAO")
+    )
+
+    segredo_aplicacao = (
+        os.getenv("MERCADO_LIVRE_SEGREDO_APLICACAO")
+        or configuracoes.get("MERCADO_LIVRE_SEGREDO_APLICACAO")
+    )
+
 
     if not id_aplicacao or not segredo_aplicacao:
         raise ValueError("Credenciais da aplicação não configuradas.")
