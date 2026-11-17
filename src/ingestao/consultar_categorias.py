@@ -91,8 +91,12 @@ def executar():
         for categoria in categorias[:5]:
             print(f"{categoria['id']} - {categoria['name']}")
 
+
     except requests.HTTPError as erro:
-        codigo_http = erro.response.status_code
+        codigo_http = (
+            erro.response.status_code
+            if erro.response is not None else "desconhecido"
+        )
         print(f"Falha na consulta à API. HTTP {codigo_http}")
         raise
 
@@ -103,6 +107,7 @@ def executar():
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as erro:
         print(f"Falha na ingestão: {erro}")
         raise
+
 
 if __name__ == "__main__":
     executar()
