@@ -29,6 +29,7 @@ jobs:
         env:
           DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
 
         run: |
           python - <<'PY'
@@ -49,7 +50,7 @@ jobs:
               "expires_in": 21600
           }
 
-          chave = Fernet.generate_key()
+          chave = os.environ["CHAVE_CRIPTOGRAFIA_OAUTH"].encode("ascii")
           conteudo_criptografado = criptografar_tokens(dados, chave)
 
           id_execucao = os.environ["GITHUB_RUN_ID"]
