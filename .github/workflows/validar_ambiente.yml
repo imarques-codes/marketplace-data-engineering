@@ -1,0 +1,36 @@
+
+name: Validacao do Ambiente Python
+
+# Executo este workflow manualmente enquanto preparo a automacao do pipeline em nuvem.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validar_ambiente:
+    name: Validar ambiente Python
+    runs-on: ubuntu-latest
+
+    steps:
+      # Recupero os arquivos do projeto no ambiente do GitHub.
+      - name: Baixar repositorio
+        uses: actions/checkout@v7
+
+      # Preparo a mesma versao principal do Python usada no projeto.
+      - name: Configurar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      # Confirmo que o interpretador esta disponivel.
+      - name: Verificar Python
+        run: python --version
+
+      # Verifico a sintaxe dos modulos sem executar o pipeline.
+      - name: Validar sintaxe dos scripts
+        run: python -m compileall -q src
+
+      - name: Confirmar validacao
+        run: echo "Ambiente Python validado com sucesso."
