@@ -346,5 +346,98 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
 
         requisicao.assert_not_called()
 
+    def test_carregar_manifesto_versionado_valido(self):
+        # Confirmo que o manifesto remoto corresponde exatamente à versão OAuth solicitada.
+        nome = (
+            "manifesto_20261118T110000000000Z_"
+            "bbbbbbbbbbbbbbbb.json"
+        )
+
+        manifesto = {
+            "versao_ativa": (
+                "oauth_20261118T110000000000Z_"
+                "bbbbbbbbbbbbbbbb.enc"
+            ),
+            "versao_anterior": None,
+            "confirmado_em_utc": "2026-11-18T11:00:00+00:00"
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            json.dumps(manifesto).encode("utf-8")
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ) as requisicao:
+                resultado = armazenamento.carregar_manifesto_versionado(
+                    nome
+                )
+
+        self.assertEqual(resultado, manifesto)
+        self.assertIn(
+            nome,
+            requisicao.call_args.args[0].full_url
+        )
+
+    def test_rejeitar_manifesto_de_outra_versao(self):
+        # Impedo que um manifesto aponte para um token diferente daquele indicado no nome.
+        nome = (
+            "manifesto_20261118T110000000000Z_"
+            "bbbbbbbbbbbbbbbb.json"
+        )
+
+        manifesto = {
+            "versao_ativa": (
+                "oauth_20261117T110000000000Z_"
+                "aaaaaaaaaaaaaaaa.enc"
+            ),
+            "versao_anterior": None,
+            "confirmado_em_utc": "2026-11-18T11:00:00+00:00"
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            json.dumps(manifesto).encode("utf-8")
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ):
+                with self.assertRaises(RuntimeError):
+                    armazenamento.carregar_manifesto_versionado(
+                        nome
+                    )
+
+    def test_rejeitar_nome_manifesto_invalido(self):
+        # Bloqueio caminhos não autorizados antes de realizar qualquer requisição remota.
+        with patch.object(
+            armazenamento,
+            "urlopen"
+        ) as requisicao:
+            with self.assertRaises(ValueError):
+                armazenamento.carregar_manifesto_versionado(
+                    "../manifesto_oauth.json"
+                )
+
+        requisicao.assert_not_called()
+
+
 if __name__ == "__main__":
     unittest.main()

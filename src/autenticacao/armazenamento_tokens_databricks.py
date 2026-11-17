@@ -279,3 +279,79 @@ def salvar_manifesto_versionado(manifesto):
         ) from None
 
     return nome_manifesto
+
+def carregar_manifesto_versionado(nome_manifesto):
+    # Valido o nome antes de consultar o Databricks para impedir o acesso a caminhos não autorizados.
+    padrao = (
+        r"manifesto_(\d{8}T\d{12}Z_[0-9a-f]{16})\.json"
+    )
+
+    if not isinstance(nome_manifesto, str):
+        raise ValueError("Nome do manifesto inválido.")
+
+    correspondencia = re.fullmatch(padrao, nome_manifesto)
+
+    if not correspondencia:
+        raise ValueError("Nome do manifesto inválido.")
+
+    # Identifico o arquivo OAuth que deve estar associado ao manifesto solicitado.
+    identificador = correspondencia.group(1)
+    nome_token_esperado = f"oauth_{identificador}.enc"
+
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais de acesso ao Databricks não configuradas."
+        )
+
+    url = (
+        f"{host}/api/2.0/fs/files"
+        f"{PASTA_CONTROLE}/{nome_manifesto}"
+    )
+
+    requisicao = Request(
+        url,
+        headers={
+            "Authorization": f"Bearer {token}"
+        },
+        method="GET"
+    )
+
+    try:
+        with urlopen(requisicao, timeout=30) as resposta:
+            conteudo = resposta.read()
+
+    except HTTPError as erro:
+        if erro.code == 404:
+            raise FileNotFoundError(
+                "Manifesto versionado não encontrado."
+            ) from None
+
+        raise RuntimeError(
+            f"Falha ao consultar manifesto. HTTP {erro.code}."
+        ) from None
+
+    except (URLError, TimeoutError):
+        raise RuntimeError(
+            "Falha de conexão ao consultar manifesto."
+        ) from None
+
+    # Verifico os metadados e confirmo que o manifesto referencia a versão correspondente ao seu nome.
+    try:
+        manifesto = json.loads(conteudo.decode("utf-8"))
+
+        serializar_manifesto(manifesto)
+
+        if identificar_versao_ativa(manifesto) != nome_token_esperado:
+            raise ValueError(
+                "O manifesto referencia outra versão OAuth."
+            )
+
+    except (ValueError, UnicodeDecodeError, TypeError):
+        raise RuntimeError(
+            "Manifesto versionado inválido."
+        ) from None
+
+    return manifesto
