@@ -1,0 +1,29 @@
+
+name: Marketplace Pipeline Diario
+
+# Por enquanto, mantenho a execucao manual.
+# O agendamento das 05h sera configurado depois.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Impedo a execucao simultanea de workflows que utilizarem este mesmo grupo de controle.
+concurrency:
+  group: marketplace-oauth-producao
+  cancel-in-progress: false
+
+jobs:
+  validar_concorrencia:
+    name: Validar execucao exclusiva
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+
+    steps:
+      # Simulo uma tarefa para verificar o controle sem acessar o Mercado Livre ou Databricks.
+      - name: Simular processamento
+        run: |
+          echo "Inicio do teste de concorrencia"
+          sleep 30
+          echo "Processamento de teste concluido"
