@@ -423,3 +423,76 @@ def salvar_registro_confirmacao(confirmacao):
         ) from None
 
     return nome_arquivo
+
+def carregar_registro_confirmacao(revisao):
+    # Aceito somente revisões compatíveis com o padrão de nomes definido para as confirmações.
+    if (
+        type(revisao) is not int
+        or not 1 <= revisao <= 999999999999
+    ):
+        raise ValueError("Número de revisão inválido.")
+
+    nome_arquivo = f"confirmacao_{revisao:012d}.json"
+
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais de acesso ao Databricks não configuradas."
+        )
+
+    url = (
+        f"{host}/api/2.0/fs/files"
+        f"{PASTA_CONTROLE}/{nome_arquivo}"
+    )
+
+    requisicao = Request(
+        url,
+        headers={"Authorization": f"Bearer {token}"},
+        method="GET"
+    )
+
+    try:
+        with urlopen(requisicao, timeout=30) as resposta:
+            conteudo = resposta.read()
+
+    except HTTPError as erro:
+        if erro.code == 404:
+            raise FileNotFoundError(
+                "Registro de confirmação OAuth não encontrado."
+            ) from None
+
+        raise RuntimeError(
+            f"Falha ao consultar confirmação OAuth. HTTP {erro.code}."
+        ) from None
+
+    except (URLError, TimeoutError):
+        raise RuntimeError(
+            "Falha de conexão ao consultar confirmação OAuth."
+        ) from None
+
+    # Valido o conteúdo recebido e confirmo que a revisão corresponde ao arquivo solicitado.
+    try:
+        dados = json.loads(conteudo.decode("utf-8"))
+
+        if (
+            not isinstance(dados, dict)
+            or set(dados) != {"revisao", "manifesto"}
+        ):
+            raise ValueError("Estrutura da confirmação inválida.")
+
+        registro = preparar_confirmacao(
+            dados["manifesto"],
+            dados["revisao"]
+        )
+
+        if registro["revisao"] != revisao:
+            raise ValueError("Revisão da confirmação divergente.")
+
+    except (ValueError, UnicodeDecodeError, TypeError):
+        raise RuntimeError(
+            "Registro de confirmação OAuth inválido."
+        ) from None
+
+    return registro

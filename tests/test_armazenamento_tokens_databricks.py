@@ -539,5 +539,111 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
 
         requisicao.assert_not_called()
 
+    def test_carregar_registro_confirmacao_valido(self):
+        # Simulo uma confirmação válida e verifico se a revisão solicitada corresponde ao conteúdo.
+        registro = {
+            "revisao": 2,
+            "manifesto": (
+                "manifesto_20261118T110000000000Z_"
+                "bbbbbbbbbbbbbbbb.json"
+            )
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            json.dumps(registro).encode("utf-8")
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ) as requisicao:
+                resultado = armazenamento.carregar_registro_confirmacao(2)
+
+        self.assertEqual(resultado, registro)
+        self.assertIn(
+            "confirmacao_000000000002.json",
+            requisicao.call_args.args[0].full_url
+        )
+
+    def test_rejeitar_confirmacao_com_revisao_divergente(self):
+        # Não aceito um registro cujo conteúdo informe uma revisão diferente da solicitada.
+        registro = {
+            "revisao": 3,
+            "manifesto": (
+                "manifesto_20261118T110000000000Z_"
+                "bbbbbbbbbbbbbbbb.json"
+            )
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.read.return_value = (
+            json.dumps(registro).encode("utf-8")
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ):
+                with self.assertRaises(RuntimeError):
+                    armazenamento.carregar_registro_confirmacao(2)
+
+    def test_confirmacao_remota_nao_encontrada(self):
+        # Trato separadamente a ausência de uma confirmação no armazenamento remoto.
+        erro = HTTPError(
+            "https://teste.cloud.databricks.com",
+            404,
+            "Not Found",
+            None,
+            None
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                side_effect=erro
+            ):
+                with self.assertRaises(FileNotFoundError):
+                    armazenamento.carregar_registro_confirmacao(2)
+
+    def test_rejeitar_numero_revisao_invalido(self):
+        # Bloqueio números e tipos inválidos antes de realizar qualquer requisição.
+        revisoes_invalidas = [
+            0, -1, True, "2", None, 1000000000000
+        ]
+
+        with patch.object(
+            armazenamento,
+            "urlopen"
+        ) as requisicao:
+            for revisao in revisoes_invalidas:
+                with self.subTest(revisao=revisao):
+                    with self.assertRaises(ValueError):
+                        armazenamento.carregar_registro_confirmacao(
+                            revisao
+                        )
+
+        requisicao.assert_not_called()
+
 if __name__ == "__main__":
     unittest.main()
