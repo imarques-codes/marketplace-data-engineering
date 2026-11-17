@@ -1,0 +1,164 @@
+
+name: Testar Persistencia OAuth
+
+on:
+  workflow_dispatch:
+    inputs:
+      operacao:
+        description: Operacao do teste
+        required: true
+        type: choice
+        options:
+          - gravar
+          - ler_excluir
+
+permissions:
+  contents: read
+
+# Evito duas execucoes simultaneas deste teste.
+concurrency:
+  group: teste-persistencia-oauth
+  cancel-in-progress: false
+
+jobs:
+  testar_persistencia:
+    name: Validar persistencia criptografada
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Baixar projeto
+        uses: actions/checkout@v7
+
+      - name: Configurar Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependencias
+        run: python -m pip install cryptography==50.0.2
+
+      - name: Executar teste de persistencia
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+          OPERACAO_TESTE: ${{ inputs.operacao }}
+        run: |
+          python - <<'PY'
+          import os
+          from urllib.error import HTTPError, URLError
+          from urllib.request import Request, urlopen
+
+          from src.autenticacao.criptografia_tokens import (
+              criptografar_tokens,
+              descriptografar_tokens
+          )
+
+          # Trabalho somente com dados ficticios.
+          dados_teste = {
+              "access_token": "access_ficticio",
+              "refresh_token": "refresh_ficticio",
+              "expires_in": 21600
+          }
+
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          token = os.environ["DATABRICKS_TOKEN"]
+          chave = os.environ[
+              "CHAVE_CRIPTOGRAFIA_OAUTH"
+          ].encode("ascii")
+
+          operacao = os.environ["OPERACAO_TESTE"]
+
+          caminho = (
+              "/Volumes/marketplace/bronze/arquivos_brutos/"
+              "_controle_oauth/teste_persistencia.enc"
+          )
+
+          url = f"{host}/api/2.0/fs/files{caminho}"
+
+          cabecalhos = {
+              "Authorization": f"Bearer {token}"
+          }
+
+          try:
+              if operacao == "gravar":
+                  # Protejo os dados antes de envia-los ao Volume.
+                  conteudo = criptografar_tokens(
+                      dados_teste,
+                      chave
+                  )
+
+                  requisicao = Request(
+                      f"{url}?overwrite=false",
+                      data=conteudo,
+                      headers={
+                          **cabecalhos,
+                          "Content-Type": "application/octet-stream"
+                      },
+                      method="PUT"
+                  )
+
+                  with urlopen(requisicao, timeout=30) as resposta:
+                      if resposta.status != 204:
+                          raise RuntimeError(
+                              "Upload nao confirmado."
+                          )
+
+                  print("Arquivo criptografado salvo: OK")
+                  print("Aguardando outra execucao para leitura.")
+
+              elif operacao == "ler_excluir":
+                  # Recupero os dados salvos pela execucao anterior.
+                  requisicao = Request(
+                      url,
+                      headers=cabecalhos,
+                      method="GET"
+                  )
+
+                  with urlopen(requisicao, timeout=30) as resposta:
+                      conteudo = resposta.read()
+
+                  dados_recuperados = descriptografar_tokens(
+                      conteudo,
+                      chave
+                  )
+
+                  if dados_recuperados != dados_teste:
+                      raise RuntimeError(
+                          "Dados recuperados diferentes."
+                      )
+
+                  print("Arquivo persistente recuperado: OK")
+                  print("Descriptografia entre execucoes: OK")
+
+                  # Removo somente o arquivo ficticio validado.
+                  requisicao = Request(
+                      url,
+                      headers=cabecalhos,
+                      method="DELETE"
+                  )
+
+                  with urlopen(requisicao, timeout=30) as resposta:
+                      if resposta.status != 204:
+                          raise RuntimeError(
+                              "Exclusao nao confirmada."
+                          )
+
+                  print("Arquivo de teste removido: OK")
+
+              else:
+                  raise RuntimeError(
+                      "Operacao de teste desconhecida."
+                  )
+
+          except HTTPError as erro:
+              raise SystemExit(
+                  f"Operacao Databricks recusada. HTTP {erro.code}."
+              ) from None
+
+          except (URLError, TimeoutError) as erro:
+              raise SystemExit(
+                  f"Falha de comunicacao: {type(erro).__name__}"
+              ) from None
+          PY
