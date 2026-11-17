@@ -6,7 +6,10 @@ import json
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 from urllib.parse import urlencode
-from src.autenticacao.manifesto_oauth import identificar_versao_ativa
+from src.autenticacao.manifesto_oauth import (
+    identificar_versao_ativa,
+    serializar_manifesto
+)
 
 PASTA_CONTROLE = (
     "/Volumes/marketplace/bronze/arquivos_brutos/"
@@ -220,3 +223,59 @@ def carregar_manifesto_remoto():
         ) from None
 
     return manifesto
+
+def salvar_manifesto_versionado(manifesto):
+    # Valido os metadados antes de prepara a publicação de uma nova versão.
+    conteudo = serializar_manifesto(manifesto)
+    nome_versao = identificar_versao_ativa(manifesto)
+
+    identificador = (
+        nome_versao
+        .removeprefix("oauth_")
+        .removesuffix(".enc")
+    )
+
+    nome_manifesto = f"manifesto_{identificador}.json"
+
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais de acesso ao Databricks não configuradas."
+        )
+
+    url = (
+        f"{host}/api/2.0/fs/files"
+        f"{PASTA_CONTROLE}/{nome_manifesto}"
+        "?overwrite=false"
+    )
+
+    requisicao = Request(
+        url,
+        data=conteudo,
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json"
+        },
+        method="PUT"
+    )
+
+    try:
+        with urlopen(requisicao, timeout=30) as resposta:
+            if resposta.status != 204:
+                raise RuntimeError(
+                    "Publicação do manifesto não confirmada."
+                )
+
+    except HTTPError as erro:
+        raise RuntimeError(
+            f"Falha ao publicar manifesto. HTTP {erro.code}."
+        ) from None
+
+    except (URLError, TimeoutError):
+        raise RuntimeError(
+            "Falha de conexão ao publicar manifesto OAuth."
+        ) from None
+
+    return nome_manifesto

@@ -240,6 +240,111 @@ class TestArmazenamentoTokensDatabricks(unittest.TestCase):
                 with self.assertRaises(RuntimeError):
                     armazenamento.carregar_manifesto_remoto()
 
+    def test_salvar_manifesto_versionado(self):
+        # Simulo uma publicação bem-sucedida e confirmo que não permito sobrescrever arquivos existentes.
+        manifesto = {
+            "versao_ativa": (
+                "oauth_20261118T110000000000Z_bbbbbbbbbbbbbbbb.enc"
+            ),
+            "versao_anterior": None,
+            "confirmado_em_utc": "2026-11-18T11:00:00+00:00"
+        }
+
+        resposta = MagicMock()
+        resposta.__enter__.return_value.status = 204
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                return_value=resposta
+            ) as requisicao:
+                nome = armazenamento.salvar_manifesto_versionado(
+                    manifesto
+                )
+
+        self.assertEqual(
+            nome,
+            "manifesto_20261118T110000000000Z_bbbbbbbbbbbbbbbb.json"
+        )
+
+        objeto_requisicao = requisicao.call_args.args[0]
+
+        self.assertEqual(
+            objeto_requisicao.get_method(),
+            "PUT"
+        )
+
+        self.assertIn(
+            "overwrite=false",
+            objeto_requisicao.full_url
+        )
+
+        self.assertEqual(
+            json.loads(objeto_requisicao.data),
+            manifesto
+        )
+
+    def test_rejeitar_manifesto_duplicado(self):
+        # Confirmo que uma falha de publicação não é interpretada como sucesso.
+        manifesto = {
+            "versao_ativa": (
+                "oauth_20261118T110000000000Z_bbbbbbbbbbbbbbbb.enc"
+            ),
+            "versao_anterior": None,
+            "confirmado_em_utc": "2026-11-18T11:00:00+00:00"
+        }
+
+        erro = HTTPError(
+            "https://teste.cloud.databricks.com",
+            409,
+            "Conflict",
+            None,
+            None
+        )
+
+        ambiente = {
+            "DATABRICKS_HOST": "https://teste.cloud.databricks.com",
+            "DATABRICKS_TOKEN": "token_ficticio"
+        }
+
+        with patch.dict("os.environ", ambiente):
+            with patch.object(
+                armazenamento,
+                "urlopen",
+                side_effect=erro
+            ):
+                with self.assertRaises(RuntimeError):
+                    armazenamento.salvar_manifesto_versionado(
+                        manifesto
+                    )
+
+    def test_impedir_publicacao_com_credenciais(self):
+        # Valido o conteúdo antes de enviar a requisição, impedindo que tokens sejam publicados no manifesto.
+        manifesto = {
+            "versao_ativa": (
+                "oauth_20261118T110000000000Z_bbbbbbbbbbbbbbbb.enc"
+            ),
+            "versao_anterior": None,
+            "confirmado_em_utc": "2026-11-18T11:00:00+00:00",
+            "refresh_token": "token_ficticio"
+        }
+
+        with patch.object(
+            armazenamento,
+            "urlopen"
+        ) as requisicao:
+            with self.assertRaises(ValueError):
+                armazenamento.salvar_manifesto_versionado(
+                    manifesto
+                )
+
+        requisicao.assert_not_called()
 
 if __name__ == "__main__":
     unittest.main()
