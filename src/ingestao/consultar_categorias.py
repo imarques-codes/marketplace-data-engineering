@@ -1,10 +1,11 @@
-
+import os
 import json
 from datetime import datetime, timezone
 from pathlib import Path
 
 import requests
 from src.autenticacao.gerenciador_tokens import obter_token_acesso
+from src.autenticacao.gerenciador_oauth_nuvem import obter_token_acesso_nuvem
 
 
 DIRETORIO_RAIZ = Path(__file__).resolve().parents[2]
@@ -73,8 +74,12 @@ def salvar_dados_brutos(categorias):
 
 def executar():
     try:
-        # Recupero um token válido antes de iniciar a consulta ao marketplace.
-        token_acesso = obter_token_acesso()
+
+        # Utilizo a autenticação remota quando a execução acontece no GitHub Actions.
+        if os.getenv("GITHUB_ACTIONS") == "true":
+            token_acesso = obter_token_acesso_nuvem()
+        else:
+            token_acesso = obter_token_acesso()
         categorias = consultar_categorias(token_acesso)
         caminho_arquivo = salvar_dados_brutos(categorias)
 
@@ -89,13 +94,15 @@ def executar():
     except requests.HTTPError as erro:
         codigo_http = erro.response.status_code
         print(f"Falha na consulta à API. HTTP {codigo_http}")
+        raise
 
     except requests.RequestException:
         print("Falha de comunicação com a API.")
+        raise
 
     except (OSError, ValueError, RuntimeError, json.JSONDecodeError) as erro:
         print(f"Falha na ingestão: {erro}")
-
+        raise
 
 if __name__ == "__main__":
     executar()

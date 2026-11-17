@@ -1,11 +1,12 @@
 
 import json
+import os
 from datetime import datetime, timezone
 from pathlib import Path
-
 import requests
 
 from src.autenticacao.gerenciador_tokens import obter_token_acesso
+from src.autenticacao.gerenciador_oauth_nuvem import obter_token_acesso_nuvem
 
 
 DIRETORIO_RAIZ = Path(__file__).resolve().parents[2]
@@ -80,9 +81,12 @@ def salvar_dados_brutos(tendencias):
 
 
 def executar():
-    # Recupero um token válido antes de iniciar a ingestão.
-    token_acesso = obter_token_acesso()
 
+    # Utilizo o gerenciador remoto nas execuções do GitHub Actions e mantenho a autenticação local durante o desenvolvimento.
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        token_acesso = obter_token_acesso_nuvem()
+    else:
+        token_acesso = obter_token_acesso()
     tendencias = consultar_tendencias(token_acesso)
     caminho_arquivo = salvar_dados_brutos(tendencias)
 
