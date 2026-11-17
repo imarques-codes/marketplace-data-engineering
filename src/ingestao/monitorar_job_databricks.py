@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 import time
+import os
 from registrar_execucao import registrar_evento
 
 perfil_databricks = "dbc-17616f0d-1422"
@@ -10,15 +11,28 @@ perfil_databricks = "dbc-17616f0d-1422"
 
 def consultar_execucao(id_execucao):
     # Consulto o estado do Job sem iniciar outra execução.
-    resultado = subprocess.run(
-        [
-            "databricks",
-            "jobs",
-            "get-run",
-            str(id_execucao),
+    comando = [
+        "databricks",
+        "jobs",
+        "get-run",
+        str(id_execucao)
+    ]
+
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        # Na nuvem, utilizo as credenciais configuradas no GitHub Actions, sem depender do perfil local.
+        if not os.getenv("DATABRICKS_HOST") or not os.getenv("DATABRICKS_TOKEN"):
+            raise RuntimeError(
+                "Credenciais do Databricks não configuradas na nuvem."
+            )
+    else:
+        # No meu computador, mantenho o perfil utilizado durante o desenvolvimento.
+        comando.extend([
             "--profile",
             perfil_databricks
-        ],
+        ])
+
+    resultado = subprocess.run(
+        comando,
         capture_output=True,
         text=True,
         check=True,
@@ -60,8 +74,7 @@ def verificar_resultado(dados):
     if dados.get("run_page_url"):
         print(f"\nDetalhes no Databricks: {dados['run_page_url']}")
 
-    # Calculo a duração real do Job usando os horários
-    # de início e término informados pelo Databricks.
+    # Calculo a duração real do Job usando os horários de início e término informados pelo Databricks.
     inicio_job = dados.get("start_time")
     fim_job = dados.get("end_time")
 

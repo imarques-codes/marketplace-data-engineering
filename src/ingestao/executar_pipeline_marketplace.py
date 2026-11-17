@@ -2,6 +2,7 @@
 import argparse
 import json
 import subprocess
+import os
 import sys
 from pathlib import Path
 from registrar_execucao import registrar_evento
@@ -19,6 +20,19 @@ scripts = [
     "consultar_tendencias.py",
     "enviar_arquivos_databricks.py"
 ]
+
+def argumentos_autenticacao_databricks():
+    # Na nuvem, utilizo as credenciais configuradas no ambiente do GitHub Actions.
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        if not os.getenv("DATABRICKS_HOST") or not os.getenv("DATABRICKS_TOKEN"):
+            raise RuntimeError(
+                "Credenciais do Databricks não configuradas na nuvem."
+            )
+
+        return []
+
+    # No meu computador, mantenho o perfil utilizado durante o desenvolvimento.
+    return ["--profile", perfil_databricks]
 
 def executar_comando(comando, etapa="comando_python"):
     # Registro o início da operação para acompanhar o pipeline.
@@ -159,8 +173,7 @@ def executar_pipeline():
             "run-now",
             id_job,
             "--no-wait",
-            "--profile",
-            perfil_databricks
+            *argumentos_autenticacao_databricks()
         ],
         cwd=pasta_projeto,
         capture_output=True,
@@ -201,8 +214,7 @@ def executar_pipeline():
                 "jobs",
                 "get-run",
                 str(id_execucao),
-                "--profile",
-                perfil_databricks
+                *argumentos_autenticacao_databricks()
             ],
             cwd=pasta_projeto,
             capture_output=True,
@@ -346,8 +358,7 @@ if __name__ == "__main__":
                             "jobs",
                             "get-run",
                             str(id_execucao_falha),
-                            "--profile",
-                            perfil_databricks
+                            *argumentos_autenticacao_databricks()
                         ],
                         cwd=pasta_projeto,
                         capture_output=True,

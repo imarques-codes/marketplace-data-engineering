@@ -1,6 +1,7 @@
 
 import argparse
 import subprocess
+import os
 from pathlib import Path
 
 pasta_projeto = Path(__file__).resolve().parents[2]
@@ -15,8 +16,20 @@ recursos = ["categorias", "tendencias"]
 
 
 def executar_cli(argumentos):
+    comando = ["databricks", *argumentos]
+
+    if os.getenv("GITHUB_ACTIONS") == "true":
+        # Na nuvem, utilizo as credenciais fornecidas pelo GitHub Actions, sem depender do perfil local.
+        if not os.getenv("DATABRICKS_HOST") or not os.getenv("DATABRICKS_TOKEN"):
+            raise RuntimeError(
+                "Credenciais do Databricks não configuradas na nuvem."
+            )
+    else:
+        # No meu computador, mantenho o perfil que já utilizo durante o desenvolvimento.
+        comando.extend(["--profile", perfil_databricks])
+
     resultado = subprocess.run(
-        ["databricks", *argumentos, "--profile", perfil_databricks],
+        comando,
         capture_output=True,
         text=True,
         check=True
