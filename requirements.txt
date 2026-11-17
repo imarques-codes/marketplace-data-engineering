@@ -6,3 +6,4 @@ python-dotenv==1.2.4
 requests==2.34.2
 urllib3==2.8.0
 tzdata==2026.6
+cryptography==50.0.2
