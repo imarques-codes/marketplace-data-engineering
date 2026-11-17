@@ -37,3 +37,11 @@ jobs:
       # Valido o projeto sem executar a ingestão real.
       - name: Executar testes automatizados
         run: python -m unittest discover -s tests -p "test_*.py" -q
+
+      # Instalo a CLI oficial para preparar a integração futura com o workspace do Databricks.
+      - name: Instalar Databricks CLI
+        uses: databricks/setup-cli@main
+
+      # Confirmo que a CLI está disponível no ambiente, sem acessar o workspace ou utilizar credenciais.
+      - name: Verificar Databricks CLI
+        run: databricks version
