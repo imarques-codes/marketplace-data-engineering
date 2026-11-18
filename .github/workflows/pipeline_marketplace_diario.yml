@@ -72,3 +72,7 @@ jobs:
             dbfs:/Volumes/marketplace/bronze/arquivos_brutos/mercado_livre \
             > /dev/null
           echo "Acesso ao Volume Bronze validado."
+
+          # Verifico se o GitHub Actions consegue acessar o Secret Scope utilizado pela automacao OAuth.
+          databricks secrets list-secrets marketplace-oauth > /dev/null
+          echo "Acesso ao Secret Scope OAuth validado."
