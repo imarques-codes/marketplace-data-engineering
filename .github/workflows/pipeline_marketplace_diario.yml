@@ -86,6 +86,12 @@ jobs:
           databricks secrets put-secret marketplace-oauth "$CHAVE_TESTE" \
             --string-value "TESTE_SEM_CREDENCIAL"
 
+          # Valido a leitura sem mostrar o valor nos logs.
+          databricks secrets get-secret marketplace-oauth "$CHAVE_TESTE" \
+            | python -c 'import base64,json,sys; d=json.load(sys.stdin); sys.exit(0 if base64.b64decode(d["value"]) == b"TESTE_SEM_CREDENCIAL" else 1)'
+
+          echo "Leitura do segredo ficticio validada."
+
           databricks secrets delete-secret marketplace-oauth "$CHAVE_TESTE"
           trap - EXIT
 
