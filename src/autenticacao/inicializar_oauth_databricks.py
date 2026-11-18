@@ -312,5 +312,120 @@ def diagnosticar_inicializacao(cliente):
 
     return "INVESTIGACAO_MANUAL"
 
+
+def validar_conteudo_inicializacao(cliente, chave):
+    from cryptography.fernet import Fernet
+
+    # Bloqueio a validação quando a estrutura OAuth está incompleta ou inesperada.
+    estado = diagnosticar_inicializacao(cliente)
+
+    if estado != "ESTRUTURA_PRESENTE_VALIDACAO_PENDENTE":
+        raise RuntimeError(
+            "Estrutura OAuth incompleta ou inesperada. "
+            "Investigacao manual necessaria."
+        )
+
+    entradas = list(
+        cliente.files.list_directory_contents(PASTA_CONTROLE)
+    )
+
+    nomes = [
+        (
+            getattr(entrada, "name", None)
+            or (getattr(entrada, "path", "") or "")
+            .rstrip("/")
+            .split("/")[-1]
+        )
+        for entrada in entradas
+    ]
+
+    nome_token = next(
+        nome for nome in nomes
+        if PADRAO_VERSAO.fullmatch(nome)
+    )
+
+    identificador = (
+        nome_token.removeprefix("oauth_").removesuffix(".enc")
+    )
+
+    nome_manifesto = f"manifesto_{identificador}.json"
+    nome_confirmacao = "confirmacao_000000000001.json"
+
+    def ler_arquivo(nome):
+        caminho = f"{PASTA_CONTROLE}/{nome}"
+        resposta = cliente.files.download(caminho)
+
+        if resposta.contents is None:
+            raise RuntimeError("Arquivo remoto sem conteudo.")
+
+        with resposta.contents as arquivo:
+            return arquivo.read()
+
+    try:
+        reserva = ler_arquivo("reserva_inicializacao.lock")
+        token_criptografado = ler_arquivo(nome_token)
+        manifesto_bytes = ler_arquivo(nome_manifesto)
+        confirmacao_bytes = ler_arquivo(nome_confirmacao)
+
+        if not reserva or not token_criptografado:
+            raise ValueError("Arquivo obrigatorio vazio.")
+
+        manifesto = json.loads(manifesto_bytes.decode("utf-8"))
+        confirmacao = json.loads(confirmacao_bytes.decode("utf-8"))
+
+        # Verifico se o manifesto aponta para o token correto e não possui versão anterior.
+        if (
+            not isinstance(manifesto, dict)
+            or manifesto.get("versao_ativa") != nome_token
+            or manifesto.get("versao_anterior") is not None
+        ):
+            raise ValueError("Manifesto inconsistente.")
+
+        # Confirmo que o registro pertence à revisão inicial e referencia o manifesto esperado.
+        if (
+            not isinstance(confirmacao, dict)
+            or confirmacao.get("revisao") != 1
+            or confirmacao.get("manifesto") != nome_manifesto
+        ):
+            raise ValueError("Confirmacao inconsistente.")
+
+        chave_bytes = (
+            chave.encode("ascii")
+            if isinstance(chave, str)
+            else chave
+        )
+
+        # Valido a autenticidade do token criptografado antes de verificar seus campos.
+        dados_bytes = Fernet(chave_bytes).decrypt(
+            token_criptografado
+        )
+
+        dados = json.loads(dados_bytes.decode("utf-8"))
+
+        if not isinstance(dados, dict):
+            raise ValueError("Dados OAuth invalidos.")
+
+        for campo in ("access_token", "refresh_token", "obtido_em"):
+            if not isinstance(dados.get(campo), str) or not dados[campo]:
+                raise ValueError("Estrutura OAuth invalida.")
+
+        if (
+            not isinstance(dados.get("expires_in"), int)
+            or isinstance(dados["expires_in"], bool)
+            or dados["expires_in"] <= 0
+        ):
+            raise ValueError("Expiracao OAuth invalida.")
+
+    except Exception:
+        # Preservo os arquivos e bloqueio a operação sem expor dados sensíveis.
+        raise RuntimeError(
+            "Integridade da revisao OAuth nao confirmada. "
+            "Arquivos preservados para investigacao manual."
+        ) from None
+
+    return "REVISAO_INICIAL_VALIDADA"
+
+
+
 if __name__ == "__main__":
     simular_inicializacao()
