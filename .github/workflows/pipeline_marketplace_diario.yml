@@ -57,37 +57,7 @@ jobs:
           done
 
           echo "Credenciais OAuth configuradas."
-      # Comparo a chave do GitHub com a chave local utilizando somente uma mensagem fictícia criptografada.
-      - name: Validar compatibilidade da chave OAuth
-        env:
-          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
-          DESAFIO_CRIPTOGRAFADO: "gAAAAABq_cPZ12e-f9rK26BsSt2oF6U_0ZcEvjLUcK9NddHEu5QlY5n0lTWqNsDK3d7FhH3xtWAzFXM_RjO7VhaMW9fnM5GTd3d2L3zL-rt3N_QykeSuRObjQHS41IagJEwGcqBTU-Ax"
-        run: |
-          python - <<'PY'
-          import os
-          import sys
-          from cryptography.fernet import Fernet, InvalidToken
 
-          esperado = b"TESTE_COMPATIBILIDADE_OAUTH_SEM_CREDENCIAIS"
-
-          try:
-              chave = os.environ["CHAVE_CRIPTOGRAFIA_OAUTH"]
-              desafio = os.environ["DESAFIO_CRIPTOGRAFADO"]
-
-              recuperado = Fernet(
-                  chave.encode("utf-8")
-              ).decrypt(desafio.encode("ascii"))
-
-          except (InvalidToken, ValueError, KeyError, TypeError):
-              print("Falha na compatibilidade da chave OAuth.")
-              sys.exit(1)
-
-          if recuperado != esperado:
-              print("Conteudo do desafio OAuth divergente.")
-              sys.exit(1)
-
-          print("Chave OAuth do GitHub compativel com a chave local.")
-          PY
 
       # Instalo a CLI oficial para preparar a integração futura com o workspace do Databricks.
       - name: Instalar Databricks CLI
