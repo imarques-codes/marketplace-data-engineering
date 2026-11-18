@@ -76,3 +76,17 @@ jobs:
           # Verifico se o GitHub Actions consegue acessar o Secret Scope utilizado pela automacao OAuth.
           databricks secrets list-secrets marketplace-oauth > /dev/null
           echo "Acesso ao Secret Scope OAuth validado."
+
+          # Testo a gravacao e exclusao de um segredo ficticio.
+          CHAVE_TESTE="teste-ci-${GITHUB_RUN_ID}"
+
+          # Tento limpar a chave mesmo se o teste falhar.
+          trap 'databricks secrets delete-secret marketplace-oauth "$CHAVE_TESTE" >/dev/null 2>&1 || true' EXIT
+
+          databricks secrets put-secret marketplace-oauth "$CHAVE_TESTE" \
+            --string-value "TESTE_SEM_CREDENCIAL"
+
+          databricks secrets delete-secret marketplace-oauth "$CHAVE_TESTE"
+          trap - EXIT
+
+          echo "Gravacao e exclusao de segredo ficticio validadas."
