@@ -1,5 +1,6 @@
 
 import json
+from uuid import uuid4
 from pathlib import Path
 
 from databricks.sdk import WorkspaceClient
@@ -80,9 +81,6 @@ def simular_inicializacao():
     print("Nenhum arquivo foi publicado no Databricks.")
 
 
-if __name__ == "__main__":
-    simular_inicializacao()
-
 def publicar_revisao_inicial(cliente, atualizacao, *, confirmar=False):
     # Exijo autorização explícita para evitar publicações acidentais.
     if confirmar is not True:
@@ -161,6 +159,50 @@ def publicar_revisao_inicial(cliente, atualizacao, *, confirmar=False):
         sort_keys=True
     ).encode("utf-8")
 
+    # Reservo exclusivamente a inicialização antes de gravar qualquer arquivo OAuth. Não sobrescrevo reservas existentes.
+    caminho_reserva = (
+        f"{PASTA_CONTROLE}/reserva_inicializacao.lock"
+    )
+
+    identificador_reserva = uuid4().hex.encode("ascii")
+
+    try:
+        cliente.files.upload(
+            caminho_reserva,
+            BytesIO(identificador_reserva),
+            overwrite=False,
+            use_parallel=False
+        )
+    except Exception:
+        # Não repito a operação: a resposta pode ter sido perdida.
+        raise RuntimeError(
+            "Não foi possível confirmar a reserva OAuth. "
+            "Verifique o estado remoto antes de nova tentativa."
+        ) from None
+
+    # Confiro se a reserva realmente pertence a esta execução.
+    try:
+        resposta = cliente.files.download(caminho_reserva)
+
+        if resposta.contents is None:
+            raise RuntimeError("Reserva sem conteúdo.")
+
+        with resposta.contents as arquivo:
+            conteudo_reserva = arquivo.read()
+
+    except Exception:
+        raise RuntimeError(
+            "Não foi possível verificar a reserva OAuth."
+        ) from None
+
+    if not compare_digest(
+        conteudo_reserva,
+        identificador_reserva
+    ):
+        raise RuntimeError(
+            "Reserva OAuth pertence a outra execução."
+        )
+
     def gravar_e_verificar(nome, conteudo):
         caminho = f"{PASTA_CONTROLE}/{nome}"
 
@@ -208,3 +250,67 @@ def publicar_revisao_inicial(cliente, atualizacao, *, confirmar=False):
         "manifesto": nome_manifesto,
         "confirmacao": nome_confirmacao
     }
+
+def diagnosticar_inicializacao(cliente):
+    # Examino somente os nomes dos arquivos remotos.
+    # Não leio tokens nem modifico o armazenamento.
+    entradas = list(
+        cliente.files.list_directory_contents(PASTA_CONTROLE)
+    )
+
+    nomes = []
+
+    for entrada in entradas:
+        nome = (
+            getattr(entrada, "name", None)
+            or (
+                getattr(entrada, "path", "") or ""
+            ).rstrip("/").split("/")[-1]
+        )
+
+        nomes.append(nome)
+
+    if not nomes:
+        return "NAO_INICIADA"
+
+    reserva = "reserva_inicializacao.lock" in nomes
+
+    tokens = [
+        nome for nome in nomes
+        if PADRAO_VERSAO.fullmatch(nome)
+    ]
+
+    manifestos = [
+        nome for nome in nomes
+        if nome.startswith("manifesto_")
+        and nome.endswith(".json")
+    ]
+
+    confirmacao = (
+        "confirmacao_000000000001.json" in nomes
+    )
+
+    if (
+        reserva
+        and len(tokens) == 1
+        and len(manifestos) == 1
+        and confirmacao
+        and len(nomes) == 4
+    ):
+        identificador = (
+            tokens[0]
+            .removeprefix("oauth_")
+            .removesuffix(".enc")
+        )
+
+        manifesto_esperado = (
+            f"manifesto_{identificador}.json"
+        )
+
+        if manifestos[0] == manifesto_esperado:
+            return "ESTRUTURA_PRESENTE_VALIDACAO_PENDENTE"
+
+    return "INVESTIGACAO_MANUAL"
+
+if __name__ == "__main__":
+    simular_inicializacao()
