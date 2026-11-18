@@ -38,6 +38,26 @@ jobs:
       - name: Executar testes automatizados
         run: python -m unittest discover -s tests -p "test_*.py" -q
 
+      # Confirmo que as credenciais OAuth estão disponíveis, sem exibir seus valores e sem executar a renovação.
+      - name: Validar configuracao OAuth
+        env:
+          MERCADO_LIVRE_ID_APLICACAO: ${{ secrets.MERCADO_LIVRE_ID_APLICACAO }}
+          MERCADO_LIVRE_SEGREDO_APLICACAO: ${{ secrets.MERCADO_LIVRE_SEGREDO_APLICACAO }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+        run: |
+          for nome in \
+            MERCADO_LIVRE_ID_APLICACAO \
+            MERCADO_LIVRE_SEGREDO_APLICACAO \
+            CHAVE_CRIPTOGRAFIA_OAUTH; do
+
+            if [ -z "${!nome}" ]; then
+              echo "Credencial OAuth ausente: $nome"
+              exit 1
+            fi
+          done
+
+          echo "Credenciais OAuth configuradas."
+
       # Instalo a CLI oficial para preparar a integração futura com o workspace do Databricks.
       - name: Instalar Databricks CLI
         uses: databricks/setup-cli@main
