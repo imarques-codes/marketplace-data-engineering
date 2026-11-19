@@ -425,6 +425,42 @@ def validar_conteudo_inicializacao(cliente, chave):
 
     return "REVISAO_INICIAL_VALIDADA"
 
+def publicar_e_validar_revisao_inicial(
+    cliente,
+    atualizacao,
+    chave,
+    *,
+    confirmar=False
+):
+    # Exijo autorização explícita antes de iniciar qualquer publicação.
+    if confirmar is not True:
+        raise RuntimeError(
+            "Publicação OAuth não autorizada."
+        )
+
+    # Publico a revisão inicial e verifico os arquivos gravados.
+    resultado = publicar_revisao_inicial(
+        cliente,
+        atualizacao,
+        confirmar=True
+    )
+
+    # Releio a revisão publicada e valido sua integridade criptográfica.
+    validacao = validar_conteudo_inicializacao(
+        cliente,
+        chave
+    )
+
+    if validacao != "REVISAO_INICIAL_VALIDADA":
+        raise RuntimeError(
+            "Integridade OAuth não confirmada. "
+            "Arquivos preservados para investigação manual."
+        )
+
+    return {
+        **resultado,
+        "validacao": validacao
+    }
 
 
 if __name__ == "__main__":

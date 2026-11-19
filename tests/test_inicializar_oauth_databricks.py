@@ -3,14 +3,15 @@ import unittest
 import json
 from io import BytesIO
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, patch, call
 
 from cryptography.fernet import Fernet
 
 from src.autenticacao.inicializar_oauth_databricks import (
     publicar_revisao_inicial,
     diagnosticar_inicializacao,
-    validar_conteudo_inicializacao
+    validar_conteudo_inicializacao,
+    publicar_e_validar_revisao_inicial
 )
 from src.autenticacao.preparar_atualizacao_oauth import (
     preparar_atualizacao_oauth
@@ -688,6 +689,159 @@ class TestInicializarOAuthDatabricks(unittest.TestCase):
         # Garanto que nenhum arquivo remoto seja modificado.
         cliente.files.upload.assert_not_called()
         cliente.files.delete.assert_not_called()
+
+    def test_publicar_e_validar_revisao_inicial_ordem_correta(self):
+        # Simulo a publicação e a validação sem acessar o Databricks real.
+        atualizacao = {"teste": "DADOS_FICTICIOS"}
+        chave = "CHAVE_FICTICIA"
+
+        caminho = "src.autenticacao.inicializar_oauth_databricks"
+
+        with (
+            patch(f"{caminho}.publicar_revisao_inicial") as publicar,
+            patch(f"{caminho}.validar_conteudo_inicializacao") as validar
+        ):
+            publicar.return_value = {
+                "revisao": 1,
+                "arquivo_token": "oauth_ficticio.enc"
+            }
+
+            validar.return_value = "REVISAO_INICIAL_VALIDADA"
+
+            # Registro a ordem das chamadas das duas funções.
+            rastreador = Mock()
+            rastreador.attach_mock(publicar, "publicar")
+            rastreador.attach_mock(validar, "validar")
+
+            resultado = publicar_e_validar_revisao_inicial(
+                self.cliente,
+                atualizacao,
+                chave,
+                confirmar=True
+            )
+
+            # Confirmo que a validação ocorre somente após a publicação.
+            self.assertEqual(
+                rastreador.mock_calls,
+                [
+                    call.publicar(
+                        self.cliente,
+                        atualizacao,
+                        confirmar=True
+                    ),
+                    call.validar(
+                        self.cliente,
+                        chave
+                    )
+                ]
+            )
+
+            self.assertEqual(resultado["revisao"], 1)
+            self.assertEqual(
+                resultado["validacao"],
+                "REVISAO_INICIAL_VALIDADA"
+            )
+
+    def test_publicar_e_validar_bloqueia_sem_autorizacao(self):
+        # Simulo as operações para garantir que nenhuma publicação real ocorra.
+        caminho = "src.autenticacao.inicializar_oauth_databricks"
+
+        with (
+            patch(f"{caminho}.publicar_revisao_inicial") as publicar,
+            patch(f"{caminho}.validar_conteudo_inicializacao") as validar
+        ):
+            # Confirmo que a execução sem autorização é bloqueada.
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Publicação OAuth não autorizada"
+            ):
+                publicar_e_validar_revisao_inicial(
+                    self.cliente,
+                    {"teste": "DADOS_FICTICIOS"},
+                    "CHAVE_FICTICIA"
+                )
+
+            # Garanto que nenhuma operação seja iniciada.
+            publicar.assert_not_called()
+            validar.assert_not_called()
+            self.cliente.files.upload.assert_not_called()
+
+    def test_publicar_e_validar_interrompe_se_publicacao_falhar(self):
+        # Simulo uma falha durante a publicação da revisão OAuth.
+        caminho = "src.autenticacao.inicializar_oauth_databricks"
+
+        with (
+            patch(f"{caminho}.publicar_revisao_inicial") as publicar,
+            patch(f"{caminho}.validar_conteudo_inicializacao") as validar
+        ):
+            publicar.side_effect = RuntimeError(
+                "Falha simulada na publicacao OAuth."
+            )
+
+            # Confirmo que o erro interrompe a operação.
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Falha simulada na publicacao OAuth"
+            ):
+                publicar_e_validar_revisao_inicial(
+                    self.cliente,
+                    {"teste": "DADOS_FICTICIOS"},
+                    "CHAVE_FICTICIA",
+                    confirmar=True
+                )
+
+            # Garanto que a validação não aconteça após a falha.
+            publicar.assert_called_once_with(
+                self.cliente,
+                {"teste": "DADOS_FICTICIOS"},
+                confirmar=True
+            )
+
+            validar.assert_not_called()
+
+    def test_publicar_e_validar_interrompe_se_validacao_falhar(self):
+        # Simulo uma publicação concluída seguida de uma falha de integridade.
+        caminho = "src.autenticacao.inicializar_oauth_databricks"
+
+        with (
+            patch(f"{caminho}.publicar_revisao_inicial") as publicar,
+            patch(f"{caminho}.validar_conteudo_inicializacao") as validar
+        ):
+            publicar.return_value = {
+                "revisao": 1,
+                "arquivo_token": "oauth_ficticio.enc"
+            }
+
+            validar.side_effect = RuntimeError(
+                "Integridade da revisao OAuth nao confirmada."
+            )
+
+            # Confirmo que a falha de integridade interrompe a execução.
+            with self.assertRaisesRegex(
+                RuntimeError,
+                "Integridade da revisao OAuth nao confirmada"
+            ):
+                publicar_e_validar_revisao_inicial(
+                    self.cliente,
+                    {"teste": "DADOS_FICTICIOS"},
+                    "CHAVE_FICTICIA",
+                    confirmar=True
+                )
+
+            # Verifico que a publicação ocorreu antes da falha.
+            publicar.assert_called_once_with(
+                self.cliente,
+                {"teste": "DADOS_FICTICIOS"},
+                confirmar=True
+            )
+
+            validar.assert_called_once_with(
+                self.cliente,
+                "CHAVE_FICTICIA"
+            )
+
+            # Não executo operações adicionais após a falha simulada.
+            self.cliente.files.delete.assert_not_called()
 
 
 if __name__ == "__main__":
