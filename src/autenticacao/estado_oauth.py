@@ -3,6 +3,7 @@ import os
 from src.autenticacao.criptografia_tokens import descriptografar_tokens
 from src.autenticacao.armazenamento_tokens_databricks import (
     listar_revisoes_confirmadas,
+    listar_nomes_controle_oauth,
     carregar_registro_confirmacao,
     carregar_manifesto_versionado,
     carregar_arquivo_criptografado
@@ -77,6 +78,75 @@ def obter_referencia_oauth_ativa():
         "arquivo_token": nome_token
     }
 
+def verificar_publicacoes_oauth_pendentes():
+    # Comparo todos os arquivos remotos com as revisões confirmadas.
+    nomes = listar_nomes_controle_oauth()
+    revisoes = listar_revisoes_confirmadas()
+
+    if not revisoes:
+        raise RuntimeError(
+            "Nenhuma revisao OAuth confirmada."
+        )
+
+    # Exijo um histórico contínuo para evitar revisões ausentes.
+    if revisoes != list(range(1, max(revisoes) + 1)):
+        raise RuntimeError(
+            "Historico de revisoes OAuth inconsistente."
+        )
+
+    esperados = {"reserva_inicializacao.lock"}
+
+    for revisao in revisoes:
+        confirmacao = carregar_registro_confirmacao(revisao)
+
+        if (
+            not isinstance(confirmacao, dict)
+            or type(confirmacao.get("revisao")) is not int
+            or confirmacao["revisao"] != revisao
+        ):
+            raise RuntimeError(
+                "Confirmacao OAuth inconsistente."
+            )
+
+        nome_manifesto = confirmacao.get("manifesto")
+
+        if not isinstance(nome_manifesto, str):
+            raise RuntimeError(
+                "Referencia de manifesto OAuth invalida."
+            )
+
+        manifesto = carregar_manifesto_versionado(
+            nome_manifesto
+        )
+
+        nome_token = identificar_versao_ativa(manifesto)
+
+        identificador = (
+            nome_token.removeprefix("oauth_").removesuffix(".enc")
+        )
+
+        manifesto_esperado = f"manifesto_{identificador}.json"
+
+        if nome_manifesto != manifesto_esperado:
+            raise RuntimeError(
+                "Manifesto OAuth nao corresponde ao token."
+            )
+
+        esperados.update({
+            nome_token,
+            nome_manifesto,
+            f"confirmacao_{revisao:012d}.json"
+        })
+
+    # Bloqueio a renovação se encontrar arquivos extras ou ausentes.
+    if len(nomes) != len(esperados) or set(nomes) != esperados:
+        raise RuntimeError(
+            "Arquivos OAuth pendentes ou inconsistentes. "
+            "Renovacao bloqueada para investigacao manual."
+        )
+
+    return True
+
 def validar_estado_antes_da_renovacao(referencia_esperada):
     # Verifico se a referência recebida possui os campos necessários para comparar o estado.
     campos_esperados = {
@@ -105,5 +175,7 @@ def validar_estado_antes_da_renovacao(referencia_esperada):
     if type(revisao) is not int or not 1 <= revisao < 999999999999:
         raise RuntimeError("Revisão OAuth inválida.")
 
-    # Retorno o número da próxima revisão somente quando o estado remoto permanece consistente.
+    # Bloqueio a renovação se houver arquivos OAuth pendentes ou inconsistentes.
+    verificar_publicacoes_oauth_pendentes()
+
     return revisao + 1

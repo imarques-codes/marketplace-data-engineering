@@ -587,6 +587,104 @@ def listar_revisoes_confirmadas():
             raise RuntimeError(
                 "Paginação inválida do Databricks."
             )
+    # Retorno as revisões confirmadas em ordem crescente.
+    return sorted(revisoes)
+
+def listar_nomes_controle_oauth():
+    # Consulto todos os arquivos de controle sem acessar seus conteúdos.
+    host = os.getenv("DATABRICKS_HOST", "").rstrip("/")
+    token = os.getenv("DATABRICKS_TOKEN", "")
+
+    if not host.startswith("https://") or not token:
+        raise RuntimeError(
+            "Credenciais do Databricks não configuradas."
+        )
+
+    url_base = (
+        f"{host}/api/2.0/fs/directories"
+        f"{PASTA_CONTROLE}/"
+    )
+
+    nomes = set()
+    proxima_pagina = None
+    paginas_visitadas = set()
+
+    while True:
+        url = url_base
+
+        if proxima_pagina:
+            if proxima_pagina in paginas_visitadas:
+                raise RuntimeError("Paginação OAuth repetida.")
+
+            paginas_visitadas.add(proxima_pagina)
+
+            url += "?" + urlencode({
+                "page_token": proxima_pagina
+            })
+
+        requisicao = Request(
+            url,
+            headers={
+                "Authorization": f"Bearer {token}",
+                "Accept": "application/json"
+            },
+            method="GET"
+        )
+
+        try:
+            with urlopen(requisicao, timeout=30) as resposta:
+                dados = json.load(resposta)
+
+        except HTTPError as erro:
+            raise RuntimeError(
+                f"Falha ao listar controle OAuth. HTTP {erro.code}."
+            ) from None
+
+        except (URLError, TimeoutError, ValueError):
+            raise RuntimeError(
+                "Falha ao consultar controle OAuth."
+            ) from None
+
+        if (
+            not isinstance(dados, dict)
+            or not isinstance(dados.get("contents"), list)
+        ):
+            raise RuntimeError(
+                "Resposta inválida do diretório OAuth."
+            )
+
+        for entrada in dados["contents"]:
+            if not isinstance(entrada, dict):
+                raise RuntimeError("Entrada OAuth inválida.")
+
+            # Rejeito subdiretórios e nomes inesperados no controle OAuth.
+            nome = entrada.get("name")
+
+            if (
+                entrada.get("is_directory", False)
+                or not isinstance(nome, str)
+                or not nome
+                or "/" in nome
+                or nome in nomes
+            ):
+                raise RuntimeError(
+                    "Estrutura do diretório OAuth inesperada."
+                )
+
+            nomes.add(nome)
+
+        proxima_pagina = dados.get("next_page_token")
+
+        if proxima_pagina is None:
+            break
+
+        if (
+            not isinstance(proxima_pagina, str)
+            or not proxima_pagina
+        ):
+            raise RuntimeError("Paginação OAuth inválida.")
+
+    return sorted(nomes)
 
     # Retorno as revisões em ordem crescente. A validação do conteúdo será realizada depois.
     return sorted(revisoes)
