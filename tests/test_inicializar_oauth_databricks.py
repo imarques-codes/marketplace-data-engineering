@@ -1,5 +1,6 @@
 
 import unittest
+import json
 from io import BytesIO
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -8,7 +9,8 @@ from cryptography.fernet import Fernet
 
 from src.autenticacao.inicializar_oauth_databricks import (
     publicar_revisao_inicial,
-    diagnosticar_inicializacao
+    diagnosticar_inicializacao,
+    validar_conteudo_inicializacao
 )
 from src.autenticacao.preparar_atualizacao_oauth import (
     preparar_atualizacao_oauth
@@ -377,6 +379,316 @@ class TestInicializarOAuthDatabricks(unittest.TestCase):
             self.cliente.files.upload.call_count,
             2
         )
+    def test_validar_conteudo_bloqueia_publicacao_incompleta(self):
+        # Simulo uma inicialização interrompida após criar a reserva.
+        cliente = Mock()
+
+        cliente.files.list_directory_contents.return_value = [
+            SimpleNamespace(name="reserva_inicializacao.lock")
+        ]
+
+        # Confirmo que a validação interrompe a operação com segurança.
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Estrutura OAuth incompleta ou inesperada"
+        ):
+            validar_conteudo_inicializacao(
+                cliente,
+                chave="CHAVE_FICTICIA_NAO_UTILIZADA"
+            )
+
+        # Verifico que nenhum token foi lido ou arquivo modificado.
+        cliente.files.download.assert_not_called()
+        cliente.files.upload.assert_not_called()
+
+    def test_validar_conteudo_inicializacao_valida(self):
+        # Preparo uma revisão inicial com tokens totalmente fictícios.
+        chave = Fernet.generate_key().decode("ascii")
+
+        dados_token = {
+            "access_token": "ACCESS_TOKEN_FICTICIO",
+            "refresh_token": "REFRESH_TOKEN_FICTICIO",
+            "expires_in": 21600,
+            "obtido_em": "2026-11-18T12:00:00+00:00"
+        }
+
+        atualizacao = preparar_atualizacao_oauth(
+            dados_token=dados_token,
+            chave=chave,
+            revisao=1
+        )
+
+        nome_token = atualizacao["arquivo_token"]
+
+        identificador = (
+            nome_token.removeprefix("oauth_").removesuffix(".enc")
+        )
+
+        nome_manifesto = f"manifesto_{identificador}.json"
+        nome_confirmacao = "confirmacao_000000000001.json"
+
+        # Simulo os quatro arquivos publicados no Databricks.
+        conteudos = {
+            "reserva_inicializacao.lock": b"RESERVA_FICTICIA",
+            nome_token: atualizacao["conteudo_criptografado"],
+            nome_manifesto: json.dumps(
+                atualizacao["manifesto"]
+            ).encode("utf-8"),
+            nome_confirmacao: json.dumps(
+                atualizacao["confirmacao"]
+            ).encode("utf-8")
+        }
+
+        cliente = Mock()
+
+        cliente.files.list_directory_contents.return_value = [
+            SimpleNamespace(name=nome)
+            for nome in conteudos
+        ]
+
+        # Simulo a leitura dos arquivos sem acessar o Databricks real.
+        def simular_download(caminho):
+            nome = caminho.rsplit("/", 1)[-1]
+
+            return SimpleNamespace(
+                contents=BytesIO(conteudos[nome])
+            )
+
+        cliente.files.download.side_effect = simular_download
+
+        resultado = validar_conteudo_inicializacao(
+            cliente,
+            chave
+        )
+
+        # Confirmo a integridade sem permitir alterações remotas.
+        self.assertEqual(
+            resultado,
+            "REVISAO_INICIAL_VALIDADA"
+        )
+
+        self.assertEqual(
+            cliente.files.download.call_count,
+            4
+        )
+
+        cliente.files.upload.assert_not_called()
+        cliente.files.delete.assert_not_called()
+
+    def test_validar_conteudo_bloqueia_token_corrompido(self):
+        # Preparo uma revisão OAuth com credenciais fictícias.
+        chave = Fernet.generate_key().decode("ascii")
+
+        dados_token = {
+            "access_token": "ACCESS_TOKEN_FICTICIO",
+            "refresh_token": "REFRESH_TOKEN_FICTICIO",
+            "expires_in": 21600,
+            "obtido_em": "2026-11-18T12:00:00+00:00"
+        }
+
+        atualizacao = preparar_atualizacao_oauth(
+            dados_token=dados_token,
+            chave=chave,
+            revisao=1
+        )
+
+        nome_token = atualizacao["arquivo_token"]
+
+        identificador = (
+            nome_token.removeprefix("oauth_").removesuffix(".enc")
+        )
+
+        nome_manifesto = f"manifesto_{identificador}.json"
+        nome_confirmacao = "confirmacao_000000000001.json"
+
+        # Substituo o token criptografado por conteúdo adulterado.
+        conteudos = {
+            "reserva_inicializacao.lock": b"RESERVA_FICTICIA",
+            nome_token: b"TOKEN_CRIPTOGRAFADO_CORROMPIDO",
+            nome_manifesto: json.dumps(
+                atualizacao["manifesto"]
+            ).encode("utf-8"),
+            nome_confirmacao: json.dumps(
+                atualizacao["confirmacao"]
+            ).encode("utf-8")
+        }
+
+        cliente = Mock()
+
+        cliente.files.list_directory_contents.return_value = [
+            SimpleNamespace(name=nome)
+            for nome in conteudos
+        ]
+
+        def simular_download(caminho):
+            nome = caminho.rsplit("/", 1)[-1]
+
+            return SimpleNamespace(
+                contents=BytesIO(conteudos[nome])
+            )
+
+        cliente.files.download.side_effect = simular_download
+
+        # Confirmo que a falha criptográfica bloqueia a validação.
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Integridade da revisao OAuth nao confirmada"
+        ):
+            validar_conteudo_inicializacao(
+                cliente,
+                chave
+            )
+
+        # Garanto que a validação não altera nem exclui arquivos.
+        cliente.files.upload.assert_not_called()
+        cliente.files.delete.assert_not_called()
+
+    def test_validar_conteudo_bloqueia_manifesto_inconsistente(self):
+        # Preparo uma revisão inicial com tokens fictícios.
+        chave = Fernet.generate_key().decode("ascii")
+
+        dados_token = {
+            "access_token": "ACCESS_TOKEN_FICTICIO",
+            "refresh_token": "REFRESH_TOKEN_FICTICIO",
+            "expires_in": 21600,
+            "obtido_em": "2026-11-18T12:00:00+00:00"
+        }
+
+        atualizacao = preparar_atualizacao_oauth(
+            dados_token=dados_token,
+            chave=chave,
+            revisao=1
+        )
+
+        nome_token = atualizacao["arquivo_token"]
+
+        identificador = (
+            nome_token.removeprefix("oauth_").removesuffix(".enc")
+        )
+
+        nome_manifesto = f"manifesto_{identificador}.json"
+        nome_confirmacao = "confirmacao_000000000001.json"
+
+        # Simulo um manifesto que referencia outro arquivo OAuth.
+        manifesto_invalido = {
+            **atualizacao["manifesto"],
+            "versao_ativa": "oauth_arquivo_inexistente.enc"
+        }
+
+        conteudos = {
+            "reserva_inicializacao.lock": b"RESERVA_FICTICIA",
+            nome_token: atualizacao["conteudo_criptografado"],
+            nome_manifesto: json.dumps(
+                manifesto_invalido
+            ).encode("utf-8"),
+            nome_confirmacao: json.dumps(
+                atualizacao["confirmacao"]
+            ).encode("utf-8")
+        }
+
+        cliente = Mock()
+
+        cliente.files.list_directory_contents.return_value = [
+            SimpleNamespace(name=nome)
+            for nome in conteudos
+        ]
+
+        def simular_download(caminho):
+            nome = caminho.rsplit("/", 1)[-1]
+
+            return SimpleNamespace(
+                contents=BytesIO(conteudos[nome])
+            )
+
+        cliente.files.download.side_effect = simular_download
+
+        # Confirmo que um manifesto inconsistente bloqueia a validação.
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Integridade da revisao OAuth nao confirmada"
+        ):
+            validar_conteudo_inicializacao(
+                cliente,
+                chave
+            )
+
+        # Garanto que nenhum arquivo remoto seja modificado.
+        cliente.files.upload.assert_not_called()
+        cliente.files.delete.assert_not_called()
+
+    def test_validar_conteudo_bloqueia_confirmacao_inconsistente(self):
+        # Preparo uma revisão inicial com tokens fictícios.
+        chave = Fernet.generate_key().decode("ascii")
+
+        dados_token = {
+            "access_token": "ACCESS_TOKEN_FICTICIO",
+            "refresh_token": "REFRESH_TOKEN_FICTICIO",
+            "expires_in": 21600,
+            "obtido_em": "2026-11-18T12:00:00+00:00"
+        }
+
+        atualizacao = preparar_atualizacao_oauth(
+            dados_token=dados_token,
+            chave=chave,
+            revisao=1
+        )
+
+        nome_token = atualizacao["arquivo_token"]
+
+        identificador = (
+            nome_token.removeprefix("oauth_").removesuffix(".enc")
+        )
+
+        nome_manifesto = f"manifesto_{identificador}.json"
+        nome_confirmacao = "confirmacao_000000000001.json"
+
+        # Simulo uma confirmação que aponta para um manifesto incorreto.
+        confirmacao_invalida = {
+            **atualizacao["confirmacao"],
+            "manifesto": "manifesto_inexistente.json"
+        }
+
+        conteudos = {
+            "reserva_inicializacao.lock": b"RESERVA_FICTICIA",
+            nome_token: atualizacao["conteudo_criptografado"],
+            nome_manifesto: json.dumps(
+                atualizacao["manifesto"]
+            ).encode("utf-8"),
+            nome_confirmacao: json.dumps(
+                confirmacao_invalida
+            ).encode("utf-8")
+        }
+
+        cliente = Mock()
+
+        cliente.files.list_directory_contents.return_value = [
+            SimpleNamespace(name=nome)
+            for nome in conteudos
+        ]
+
+        def simular_download(caminho):
+            nome = caminho.rsplit("/", 1)[-1]
+
+            return SimpleNamespace(
+                contents=BytesIO(conteudos[nome])
+            )
+
+        cliente.files.download.side_effect = simular_download
+
+        # Confirmo que uma confirmação inconsistente bloqueia a validação.
+        with self.assertRaisesRegex(
+            RuntimeError,
+            "Integridade da revisao OAuth nao confirmada"
+        ):
+            validar_conteudo_inicializacao(
+                cliente,
+                chave
+            )
+
+        # Garanto que nenhum arquivo remoto seja modificado.
+        cliente.files.upload.assert_not_called()
+        cliente.files.delete.assert_not_called()
+
 
 if __name__ == "__main__":
     unittest.main()
