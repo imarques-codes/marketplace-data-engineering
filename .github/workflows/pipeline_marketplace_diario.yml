@@ -87,6 +87,13 @@ jobs:
           databricks jobs get 393987288178277 > /dev/null
           echo "Acesso ao Job Medallion validado."
 
+          # Confirmo que consigo listar o diretório OAuth sem acessar os tokens.
+          databricks fs ls \
+            dbfs:/Volumes/marketplace/bronze/arquivos_brutos/_controle_oauth \
+            > /dev/null
+
+          echo "Listagem do diretorio OAuth validada."
+
           # Confirmo que consigo consultar os arquivos
           # armazenados no Volume Bronze.
           databricks fs ls \
