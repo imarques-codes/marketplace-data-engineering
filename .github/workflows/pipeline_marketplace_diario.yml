@@ -124,3 +124,34 @@ jobs:
           trap - EXIT
 
           echo "Gravacao e exclusao de segredo ficticio validadas."
+
+      # Valido a revisão OAuth publicada sem renovar credenciais.
+      - name: Validar revisao OAuth no Databricks
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+
+        run: |
+          python - <<'PY'
+          from src.autenticacao.estado_oauth import (
+              obter_referencia_oauth_ativa,
+              verificar_publicacoes_oauth_pendentes
+          )
+
+          # Confirmo a revisão ativa sem exibir os tokens.
+          referencia = obter_referencia_oauth_ativa()
+
+          if referencia["revisao"] != 1:
+              raise RuntimeError(
+                  "Revisao OAuth inesperada."
+              )
+
+          # Bloqueio o avanço se encontrar arquivos pendentes.
+          verificar_publicacoes_oauth_pendentes()
+
+          print("Revisao OAuth ativa: 1")
+          print("Integridade criptografica: VALIDADA")
+          print("Publicacoes pendentes: NENHUMA")
+          print("Nenhum token foi renovado.")
+          PY
