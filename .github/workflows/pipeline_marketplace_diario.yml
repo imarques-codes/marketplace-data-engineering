@@ -138,7 +138,13 @@ jobs:
               obter_referencia_oauth_ativa,
               verificar_publicacoes_oauth_pendentes
           )
+          # Confirmo que esta execução corresponde ao workflow OAuth autorizado.
+          from src.autenticacao.controle_execucao_oauth import (
+              validar_executor_oauth
+          )
 
+          validar_executor_oauth()
+          print("Executor OAuth autorizado: OK")
           # Confirmo a revisão ativa sem exibir os tokens.
           referencia = obter_referencia_oauth_ativa()
 
