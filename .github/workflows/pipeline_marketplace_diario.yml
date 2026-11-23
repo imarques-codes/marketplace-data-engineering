@@ -1,9 +1,11 @@
-
 name: Marketplace Pipeline Diario
-
 
 # Mantenho a renovação real desativada até autorizar uma execução controlada.
 on:
+  schedule:
+    - cron: '0 5 * * *'
+      timezone: 'America/Sao_Paulo'
+
   workflow_dispatch:
     inputs:
       renovar_oauth:
@@ -192,7 +194,7 @@ jobs:
             exit 1
           fi
 
-      # Executo a renovação real somente mediante autorização manual.
+      # Executo a pipeline real manualmente ou pelo agendamento diario.
       - name: Renovar OAuth Mercado Livre
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.renovar_oauth == true }}
         env:
@@ -218,7 +220,7 @@ jobs:
 
       # Executo a pipeline real somente mediante autorização manual.
       - name: Executar pipeline completa do Mercado Livre
-        if: ${{ github.event_name == 'workflow_dispatch' && inputs.executar_pipeline == true && inputs.renovar_oauth != true }}
+        if: ${{ github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.executar_pipeline == true && inputs.renovar_oauth != true) }}
 
         env:
           DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
