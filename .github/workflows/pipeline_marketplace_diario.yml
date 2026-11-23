@@ -1,9 +1,16 @@
 
 name: Marketplace Pipeline Diario
 
-# Mantenho a execução manual enquanto valido o ambiente de automação antes da produção.
+
+# Mantenho a renovação real desativada até autorizar uma execução controlada.
 on:
   workflow_dispatch:
+    inputs:
+      renovar_oauth:
+        description: "Autorizar a renovacao real dos tokens Mercado Livre"
+        required: true
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -145,19 +152,48 @@ jobs:
 
           validar_executor_oauth()
           print("Executor OAuth autorizado: OK")
+
           # Confirmo a revisão ativa sem exibir os tokens.
           referencia = obter_referencia_oauth_ativa()
 
-          if referencia["revisao"] != 1:
+          # Aceito revisões válidas sem limitar a evolução dos tokens.
+          if (
+              type(referencia.get("revisao")) is not int
+              or referencia["revisao"] < 1
+          ):
               raise RuntimeError(
-                  "Revisao OAuth inesperada."
+                  "Revisao OAuth invalida."
               )
 
           # Bloqueio o avanço se encontrar arquivos pendentes.
           verificar_publicacoes_oauth_pendentes()
 
-          print("Revisao OAuth ativa: 1")
+          print("Revisao OAuth ativa:", referencia["revisao"])
           print("Integridade criptografica: VALIDADA")
           print("Publicacoes pendentes: NENHUMA")
-          print("Nenhum token foi renovado.")
+          print("A etapa de validacao nao renovou tokens.")
+          PY
+
+      # Executo a renovação real somente mediante autorização manual.
+      - name: Renovar OAuth Mercado Livre
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.renovar_oauth == true }}
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+          MERCADO_LIVRE_ID_APLICACAO: ${{ secrets.MERCADO_LIVRE_ID_APLICACAO }}
+          MERCADO_LIVRE_SEGREDO_APLICACAO: ${{ secrets.MERCADO_LIVRE_SEGREDO_APLICACAO }}
+
+        run: |
+          python - <<'PY'
+          from src.autenticacao.gerenciador_oauth_nuvem import (
+              obter_token_acesso_nuvem
+          )
+
+          # Reutilizo o gerenciador que valida o estado remoto
+          # e persiste os novos tokens antes de concluir.
+          obter_token_acesso_nuvem()
+
+          # Não exibo o Access Token nem o Refresh Token nos logs.
+          print("Fluxo OAuth concluido sem divulgar credenciais.")
           PY
