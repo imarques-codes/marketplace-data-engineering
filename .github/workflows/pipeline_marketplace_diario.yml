@@ -12,6 +12,13 @@ on:
         type: boolean
         default: false
 
+      # Permito executar a pipeline completa somente quando autorizado.
+      executar_pipeline:
+        description: "Executar a pipeline completa do Mercado Livre"
+        required: true
+        type: boolean
+        default: false
+
 permissions:
   contents: read
 
@@ -24,7 +31,7 @@ jobs:
   validar_ambiente:
     name: Validar ambiente e testes automatizados
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 75
 
     steps:
       # Recupero o código publicado no repositório.
@@ -174,6 +181,17 @@ jobs:
           print("A etapa de validacao nao renovou tokens.")
           PY
 
+      # Impedo a renovação manual e a pipeline completa na mesma execução.
+      - name: Validar opcoes da execucao
+        env:
+          RENOVAR_OAUTH: ${{ inputs.renovar_oauth }}
+          EXECUTAR_PIPELINE: ${{ inputs.executar_pipeline }}
+        run: |
+          if [ "$RENOVAR_OAUTH" = "true" ] && [ "$EXECUTAR_PIPELINE" = "true" ]; then
+            echo "Selecione apenas uma operacao por execucao."
+            exit 1
+          fi
+
       # Executo a renovação real somente mediante autorização manual.
       - name: Renovar OAuth Mercado Livre
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.renovar_oauth == true }}
@@ -197,3 +215,49 @@ jobs:
           # Não exibo o Access Token nem o Refresh Token nos logs.
           print("Fluxo OAuth concluido sem divulgar credenciais.")
           PY
+
+      # Executo a pipeline real somente mediante autorização manual.
+      - name: Executar pipeline completa do Mercado Livre
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.executar_pipeline == true && inputs.renovar_oauth != true }}
+
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+          MERCADO_LIVRE_ID_APLICACAO: ${{ secrets.MERCADO_LIVRE_ID_APLICACAO }}
+          MERCADO_LIVRE_SEGREDO_APLICACAO: ${{ secrets.MERCADO_LIVRE_SEGREDO_APLICACAO }}
+          GMAIL_REMETENTE: ${{ secrets.GMAIL_REMETENTE }}
+          GMAIL_DESTINATARIO: ${{ secrets.GMAIL_DESTINATARIO }}
+          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+
+        run: |
+          # Verifico as configurações antes de iniciar qualquer coleta real.
+          python - <<'PY'
+          import os
+
+          obrigatorios = (
+              "DATABRICKS_HOST",
+              "DATABRICKS_TOKEN",
+              "CHAVE_CRIPTOGRAFIA_OAUTH",
+              "MERCADO_LIVRE_ID_APLICACAO",
+              "MERCADO_LIVRE_SEGREDO_APLICACAO",
+              "GMAIL_REMETENTE",
+              "GMAIL_DESTINATARIO",
+              "GMAIL_SENHA_APP"
+          )
+
+          ausentes = [
+              nome for nome in obrigatorios
+              if not os.getenv(nome)
+          ]
+
+          if ausentes:
+              raise RuntimeError(
+                  "Configuracoes ausentes: " + ", ".join(ausentes)
+              )
+
+          print("Configuracoes da pipeline: OK")
+          PY
+
+          # Reutilizo o orquestrador existente.
+          python src/ingestao/executar_pipeline_marketplace.py --executar
