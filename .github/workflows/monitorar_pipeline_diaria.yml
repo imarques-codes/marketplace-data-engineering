@@ -1,0 +1,134 @@
+
+name: Monitorar Pipeline Marketplace
+
+on:
+  schedule:
+    - cron: '45 6 * * *'
+      timezone: 'America/Sao_Paulo'
+
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verificar_agendamento:
+    name: Verificar execucao diaria
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Consultar execucoes e alertar
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GMAIL_REMETENTE: ${{ secrets.GMAIL_REMETENTE }}
+          GMAIL_DESTINATARIO: ${{ secrets.GMAIL_DESTINATARIO }}
+          GMAIL_SENHA_APP: ${{ secrets.GMAIL_SENHA_APP }}
+
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import smtplib
+          import ssl
+          from datetime import datetime
+          from email.message import EmailMessage
+          from urllib.request import Request, urlopen
+          from zoneinfo import ZoneInfo
+
+          repositorio = os.environ["GITHUB_REPOSITORY"]
+          token = os.environ["GH_TOKEN"]
+          hoje = datetime.now(
+              ZoneInfo("America/Sao_Paulo")
+          ).date()
+
+          def consultar_api(url):
+              requisicao = Request(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {token}",
+                      "Accept": "application/vnd.github+json"
+                  }
+              )
+              with urlopen(requisicao, timeout=30) as resposta:
+                  return json.load(resposta)
+
+          url = (
+              f"https://api.github.com/repos/{repositorio}"
+              "/actions/workflows/"
+              "pipeline_marketplace_diario.yml/runs"
+              "?event=schedule&per_page=100"
+          )
+
+          execucoes = consultar_api(url)["workflow_runs"]
+          execucoes_hoje = [
+              execucao for execucao in execucoes
+              if datetime.fromisoformat(
+                  execucao["created_at"].replace("Z", "+00:00")
+              ).astimezone(
+                  ZoneInfo("America/Sao_Paulo")
+              ).date() == hoje
+          ]
+
+          sucesso = False
+
+          for execucao in execucoes_hoje:
+              if execucao["conclusion"] != "success":
+                  continue
+
+              url_jobs = (
+                  f"https://api.github.com/repos/{repositorio}"
+                  f"/actions/runs/{execucao['id']}/jobs"
+                  "?per_page=100"
+              )
+              jobs = consultar_api(url_jobs)["jobs"]
+
+              sucesso = any(
+                  etapa["name"] ==
+                  "Executar pipeline completa do Mercado Livre"
+                  and etapa["conclusion"] == "success"
+                  for job in jobs
+                  for etapa in job.get("steps", [])
+              )
+
+              if sucesso:
+                  break
+
+          if sucesso:
+              print("Pipeline automatica do dia: CONFIRMADA")
+          else:
+              mensagem = EmailMessage()
+              mensagem["Subject"] = (
+                  "[Marketplace] ALERTA - Pipeline automatica"
+              )
+              mensagem["From"] = os.environ["GMAIL_REMETENTE"]
+              mensagem["To"] = os.environ["GMAIL_DESTINATARIO"]
+              mensagem.set_content(
+                  f"Nao foi confirmada uma execucao automatica "
+                  f"bem-sucedida em {hoje:%d/%m/%Y}.\n\n"
+                  f"Execucoes agendadas encontradas: "
+                  f"{len(execucoes_hoje)}.\n\n"
+                  "Verifique o GitHub Actions antes de "
+                  "iniciar uma coleta manual."
+              )
+
+              # Em testes manuais, verifico o agendamento sem enviar alertas.
+              if os.getenv("GITHUB_EVENT_NAME") != "schedule":
+                  print("Teste manual: alerta identificado, sem enviar email.")
+                  raise SystemExit(0)
+
+              with smtplib.SMTP_SSL(
+                  "smtp.gmail.com",
+                  465,
+                  context=ssl.create_default_context(),
+                  timeout=30
+              ) as servidor:
+                  servidor.login(
+                      os.environ["GMAIL_REMETENTE"],
+                      os.environ["GMAIL_SENHA_APP"]
+                  )
+                  servidor.send_message(mensagem)
+
+              print("Alerta enviado ao Gmail.")
+          PY
