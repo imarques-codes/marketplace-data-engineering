@@ -263,3 +263,19 @@ jobs:
 
           # Reutilizo o orquestrador existente.
           python src/ingestao/executar_pipeline_marketplace.py --executar
+
+      - name: Confirmar sucesso no Healthchecks
+        if: ${{ success() && github.event_name == 'schedule' }}
+        continue-on-error: true
+        env:
+          HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+        run: |
+          if [ -z "$HEALTHCHECKS_PING_URL" ]; then
+            echo "Secret HEALTHCHECKS_PING_URL ausente."
+            exit 1
+          fi
+
+          curl --fail --silent --show-error --retry 3 --max-time 20 \
+            --request POST "$HEALTHCHECKS_PING_URL"
+
+          echo "Confirmacao enviada ao Healthchecks."
