@@ -265,7 +265,7 @@ jobs:
           python src/ingestao/executar_pipeline_marketplace.py --executar
 
       - name: Confirmar sucesso no Healthchecks
-        if: ${{ success() && github.event_name == 'schedule' }}
+        if: ${{ success() && (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.executar_pipeline == true && inputs.renovar_oauth != true)) }}
         continue-on-error: true
         env:
           HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
