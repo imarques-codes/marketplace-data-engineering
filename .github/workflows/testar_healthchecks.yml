@@ -14,6 +14,31 @@ jobs:
     timeout-minutes: 5
 
     steps:
+      - name: Diagnosticar formato da URL
+        env:
+          HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+        run: |
+          python3 - <<'PY'
+          import os
+          from urllib.parse import urlsplit
+
+          url = os.getenv("HEALTHCHECKS_PING_URL", "")
+
+          try:
+              dominio = urlsplit(url).hostname
+          except ValueError:
+              dominio = None
+
+          print("Segredo preenchido:", bool(url))
+          print("Comeca com HTTPS:", url.startswith("https://"))
+          print("Dominio hc-ping.com:", dominio == "hc-ping.com")
+          print("Contem espacos ou quebras de linha:", any(c.isspace() for c in url))
+          print("Contem aspas:", '"' in url or "'" in url)
+          print("Contem comando curl:", url.lstrip().lower().startswith("curl "))
+
+          print("Diagnostico concluido sem revelar a URL.")
+          PY
+
       - name: Enviar sinal de teste
         env:
           HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
