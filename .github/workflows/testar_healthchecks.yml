@@ -1,0 +1,32 @@
+
+name: Testar Conexao Healthchecks
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  testar_conexao:
+    name: Validar comunicacao com Healthchecks
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Enviar sinal de teste
+        env:
+          HEALTHCHECKS_PING_URL: ${{ secrets.HEALTHCHECKS_PING_URL }}
+        run: |
+          if [ -z "$HEALTHCHECKS_PING_URL" ]; then
+            echo "Secret HEALTHCHECKS_PING_URL ausente."
+            exit 1
+          fi
+
+          curl --fail --silent --show-error \
+            --retry 2 --max-time 15 \
+            --output /dev/null \
+            --write-out 'HTTP %{http_code}\n' \
+            --request POST "${HEALTHCHECKS_PING_URL%/}/log"
+
+          echo "Comunicacao validada sem registrar sucesso da pipeline."
