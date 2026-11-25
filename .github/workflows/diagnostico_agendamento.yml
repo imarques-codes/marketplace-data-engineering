@@ -1,6 +1,11 @@
 name: Diagnostico do Agendamento
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/diagnostico_agendamento.yml'
+
   schedule:
     - cron: '*/5 * * * *'
 
