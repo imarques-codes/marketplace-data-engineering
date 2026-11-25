@@ -2,10 +2,6 @@ name: Marketplace Pipeline Diario
 
 # Mantenho a renovação real desativada até autorizar uma execução controlada.
 on:
-  schedule:
-    - cron: '10 5 * * *'
-      timezone: 'America/Sao_Paulo'
-
   workflow_dispatch:
     inputs:
       renovar_oauth:
