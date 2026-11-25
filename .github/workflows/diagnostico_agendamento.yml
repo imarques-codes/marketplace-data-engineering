@@ -1,13 +1,7 @@
 name: Diagnostico do Agendamento
 
 on:
-  push:
-    branches: [main]
-    paths:
-      - '.github/workflows/diagnostico_agendamento.yml'
-
-  schedule:
-    - cron: '3/5 * * * *'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -16,8 +10,8 @@ jobs:
   verificar:
     runs-on: ubuntu-latest
     steps:
-      - name: Confirmar execucao automatica
+      - name: Confirmar disparo externo
         run: |
-          echo "Agendamento acionado com sucesso"
+          echo "Diagnostico executado com sucesso"
           echo "Evento: ${{ github.event_name }}"
           date -u
