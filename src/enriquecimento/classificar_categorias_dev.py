@@ -73,9 +73,8 @@ def consultar_termos_aprovados():
     ) or []
 
     if not linhas:
-        raise ValueError(
-            "Nenhum termo aprovado disponivel para enriquecimento."
-        )
+        print("Fila de enriquecimento vazia.")
+        return []
 
     termos = []
 
@@ -118,6 +117,12 @@ def consultar_json(sessao, url, parametros=None):
 
 def executar():
     termos = consultar_termos_aprovados()
+
+    # Encerro a execucao sem consultar a API quando nao ha termos autorizados.
+    if not termos:
+        print("Nenhum enriquecimento necessario nesta execucao.")
+        return None
+
     token = obter_token_acesso()
     momento = datetime.now(timezone.utc)
     registros = []
@@ -250,6 +255,8 @@ def executar():
     print("\nIngestao experimental concluida.")
     print(f"Registros: {len(registros)}")
     print(f"Arquivo: {caminho}")
+
+    return caminho
 
 
 if __name__ == "__main__":
