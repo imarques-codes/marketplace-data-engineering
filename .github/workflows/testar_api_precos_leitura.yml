@@ -152,5 +152,26 @@ jobs:
               )
 
           print(f"Itens retornados no ranking: {len(dados['content'])}")
+
+          from collections import Counter
+
+          tipos = Counter(
+              item.get("type", "DESCONHECIDO")
+              if isinstance(item, dict)
+              else "INVALIDO"
+              for item in dados["content"]
+          )
+
+          for tipo in ("ITEM", "PRODUCT", "USER_PRODUCT"):
+              print(f"Tipo {tipo}: {tipos[tipo]}")
+
+          outros = sum(
+              quantidade
+              for tipo, quantidade in tipos.items()
+              if tipo not in ("ITEM", "PRODUCT", "USER_PRODUCT")
+          )
+
+          print(f"Outros tipos: {outros}")
+
           print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
           PY
