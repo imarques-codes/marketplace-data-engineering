@@ -173,5 +173,62 @@ jobs:
 
           print(f"Outros tipos: {outros}")
 
+          # Consulto somente um produto do catalogo.
+          produtos = [
+              item for item in dados["content"]
+              if isinstance(item, dict)
+              and item.get("type") == "PRODUCT"
+              and isinstance(item.get("id"), str)
+              and re.fullmatch(r"MLB[0-9]+", item["id"])
+          ]
+
+          if produtos:
+              produto_id = produtos[0]["id"]
+
+              try:
+                  detalhe = requests.get(
+                      f"https://api.mercadolibre.com/products/{produto_id}",
+                      headers={
+                          "Authorization": f"Bearer {acesso}",
+                          "Accept": "application/json",
+                      },
+                      timeout=(5, 20),
+                      allow_redirects=False,
+                  )
+              except requests.RequestException:
+                  raise SystemExit(
+                      "Falha na consulta do produto."
+                  ) from None
+
+              print(f"Consulta de produto: HTTP {detalhe.status_code}")
+
+              if detalhe.status_code == 200:
+                  try:
+                      produto = detalhe.json()
+                  except ValueError:
+                      raise SystemExit(
+                          "Resposta de produto invalida."
+                      ) from None
+
+                  vencedor = produto.get("buy_box_winner")
+                  if isinstance(vencedor, dict):
+                      preco = vencedor.get("price")
+                      moeda = vencedor.get("currency_id")
+
+                      if (
+                          type(preco) in (int, float)
+                          and preco > 0
+                          and moeda == "BRL"
+                      ):
+                          print(f"Preco vencedor: R$ {preco:.2f}")
+                      else:
+                          print("Preco vencedor indisponivel.")
+                  else:
+                      print("Produto sem oferta vencedora.")
+              else:
+                  print("Detalhes do produto indisponiveis.")
+          else:
+              print("Nenhum produto de catalogo elegivel.")
+
           print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
           PY
