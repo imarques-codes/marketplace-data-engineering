@@ -230,5 +230,60 @@ jobs:
           else:
               print("Nenhum produto de catalogo elegivel.")
 
+          # Testo a leitura de um User Product do ranking.
+          produtos_vendedor = [
+              item["id"]
+              for item in dados["content"]
+              if isinstance(item, dict)
+              and item.get("type") == "USER_PRODUCT"
+              and isinstance(item.get("id"), str)
+              and re.fullmatch(r"MLBU[0-9]+", item["id"])
+          ]
+
+          if produtos_vendedor:
+              try:
+                  resposta_up = requests.get(
+                      "https://api.mercadolibre.com/user-products/"
+                      + produtos_vendedor[0],
+                      headers={
+                          "Authorization": f"Bearer {acesso}",
+                          "Accept": "application/json",
+                      },
+                      timeout=(5, 20),
+                      allow_redirects=False,
+                  )
+              except requests.RequestException:
+                  raise SystemExit(
+                      "Falha de comunicacao ao consultar User Product."
+                  ) from None
+
+              print(
+                  f"Consulta USER_PRODUCT: HTTP {resposta_up.status_code}"
+              )
+
+              if resposta_up.status_code == 200:
+                  try:
+                      dados_up = resposta_up.json()
+                  except ValueError:
+                      raise SystemExit(
+                          "Resposta USER_PRODUCT invalida."
+                      ) from None
+
+                  if not isinstance(dados_up, dict):
+                      raise SystemExit(
+                          "Estrutura USER_PRODUCT inesperada."
+                      )
+
+                  print(
+                      "Campos disponiveis: "
+                      + ", ".join(sorted(dados_up.keys()))
+                  )
+              else:
+                  print(
+                      "USER_PRODUCT indisponivel para este acesso."
+                  )
+          else:
+              print("Nenhum USER_PRODUCT elegivel.")
+
           print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
           PY
