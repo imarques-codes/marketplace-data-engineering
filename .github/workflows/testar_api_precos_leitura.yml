@@ -1,0 +1,156 @@
+
+name: Testar API Precos - Somente Leitura
+
+# Experimento isolado: nunca agenda coletas nem renova tokens OAuth.
+on:
+  workflow_dispatch:
+    inputs:
+      categoria:
+        description: "Categoria para testar o ranking (somente ID MLB numerico)"
+        required: true
+        default: "MLB432825"
+        type: string
+
+
+permissions:
+  contents: read
+
+# Grupo exclusivo dos testes de preços.
+# Não interfere no grupo OAuth da produção.
+concurrency:
+  group: marketplace-precos-teste
+  cancel-in-progress: false
+
+jobs:
+
+  consultar_ranking:
+    name: Validar consulta de rankings sem renovar OAuth
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Baixar somente o codigo publicado
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependencias para leitura
+        run: python -m pip install 'cryptography==50.0.2' 'requests==2.34.2'
+
+      - name: Consultar ranking com Access Token existente
+        env:
+          DATABRICKS_HOST: https://dbc-17616f0d-1422.cloud.databricks.com
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+          CATEGORIA_TESTE: ${{ inputs.categoria }}
+
+        run: |
+          python - <<'PY'
+          import os
+          import re
+          from datetime import datetime, timedelta, timezone
+
+          import requests
+
+          from src.autenticacao.armazenamento_tokens_databricks import (
+              carregar_arquivo_criptografado,
+          )
+          from src.autenticacao.criptografia_tokens import descriptografar_tokens
+          from src.autenticacao.estado_oauth import (
+              obter_referencia_oauth_ativa,
+              verificar_publicacoes_oauth_pendentes,
+          )
+
+          categoria = os.environ.get("CATEGORIA_TESTE", "")
+
+          if not re.fullmatch(r"MLB[0-9]{2,12}", categoria):
+              raise SystemExit("ID de categoria invalido.")
+
+          if not os.getenv("DATABRICKS_TOKEN") or not os.getenv("CHAVE_CRIPTOGRAFIA_OAUTH"):
+              raise SystemExit("Segredos necessarios nao configurados.")
+
+          # Somente leitura do controle de credenciais OAuth.
+          verificar_publicacoes_oauth_pendentes()
+          referencia = obter_referencia_oauth_ativa()
+
+          dados_token = descriptografar_tokens(
+              carregar_arquivo_criptografado(referencia["arquivo_token"]),
+              os.environ["CHAVE_CRIPTOGRAFIA_OAUTH"],
+          )
+
+          # Nunca chamar gerenciadores que renovam tokens.
+          try:
+              obtido_em = datetime.fromisoformat(dados_token["obtido_em"])
+              duracao = int(dados_token["expires_in"])
+              acesso = dados_token["access_token"]
+
+              if (
+                  obtido_em.tzinfo is None
+                  or duracao <= 0
+                  or not isinstance(acesso, str)
+                  or not acesso
+              ):
+                  raise ValueError
+
+          except (KeyError, TypeError, ValueError):
+              raise SystemExit("Metadados do Access Token invalidos.") from None
+
+          expira_em = (
+              obtido_em.astimezone(timezone.utc)
+              + timedelta(seconds=duracao)
+          )
+
+          if expira_em <= datetime.now(timezone.utc) + timedelta(minutes=10):
+              raise SystemExit(
+                  "Access Token expirado ou perto de expirar. "
+                  "Nenhuma renovacao foi executada."
+              )
+
+          url = (
+              f"https://api.mercadolibre.com/highlights/MLB/category/{categoria}"
+          )
+
+          try:
+              resposta = requests.get(
+                  url,
+                  headers={
+                      "Authorization": f"Bearer {acesso}",
+                      "Accept": "application/json",
+                  },
+                  timeout=(5, 20),
+                  allow_redirects=False,
+              )
+
+          except requests.RequestException:
+              raise SystemExit(
+                  "Falha de comunicacao com a API de rankings."
+              ) from None
+
+          print(f"Consulta GET: HTTP {resposta.status_code}")
+
+          if resposta.status_code != 200:
+              raise SystemExit("Consulta nao autorizada ou indisponivel.")
+
+          try:
+              dados = resposta.json()
+
+          except ValueError:
+              raise SystemExit("Resposta da API nao e JSON valido.") from None
+
+          if (
+              not isinstance(dados, dict)
+              or not isinstance(dados.get("content"), list)
+          ):
+              raise SystemExit(
+                  "Formato de resposta inesperado; revisar o endpoint."
+              )
+
+          print(f"Itens retornados no ranking: {len(dados['content'])}")
+          print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
+          PY
