@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+from pathlib import Path
 from urllib.request import HTTPRedirectHandler, ProxyHandler, build_opener, install_opener
 
 import requests
@@ -24,12 +25,13 @@ from src.autenticacao.manifesto_oauth import identificar_versao_ativa
 from src.ingestao.consultar_rankings_mercado import (
     ErroRankingMercadoLivre,
     consultar_ranking_categoria,
+    salvar_snapshot_ranking,
 )
 
 REPOSITORIO = "imarques-codes/marketplace-data-engineering"
-BRANCH = "refs/heads/feature/inteligencia-mercado-mlb"
+BRANCH = "refs/heads/feature/historico-rankings-mlb"
 WORKFLOW = f"{REPOSITORIO}/.github/workflows/testar_api_precos_leitura.yml@{BRANCH}"
-AUTORIZACAO = "AUTORIZO_RANKING_MERCADO_MLB_V1"
+AUTORIZACAO = "AUTORIZO_SNAPSHOT_RANKINGS_MLB_V1"
 CATEGORIA = "MLB432825"
 URL_PERMITIDA = f"https://api.mercadolibre.com/highlights/MLB/category/{CATEGORIA}"
 MARGEM = timedelta(minutes=10)
@@ -201,9 +203,20 @@ def _executar(agora=None):
         cliente.close()
 
     tipos = Counter(posicao.tipo for posicao in ranking.posicoes)
+    contagens = {tipo: tipos[tipo] for tipo in TIPOS}
+    workspace = os.getenv("GITHUB_WORKSPACE", "")
+    if not workspace or not Path(workspace).is_absolute():
+        return _resultado("configuracao_invalida", 200, True, len(ranking.posicoes), contagens)
+
+    try:
+        # Eu salvo apenas o ranking normalizado no diretório temporário de artefatos do runner.
+        salvar_snapshot_ranking(ranking, diretorio=Path(workspace) / "artefatos_rankings")
+    except (OSError, ValueError, TypeError):
+        # Eu retenho o diagnóstico da API sem declarar persistência concluída quando o arquivo falha.
+        return _resultado("persistencia_indisponivel", 200, True, len(ranking.posicoes), contagens)
+
     return _resultado(
-        "resposta_validada", 200, True, len(ranking.posicoes),
-        {tipo: tipos[tipo] for tipo in TIPOS},
+        "resposta_validada", 200, True, len(ranking.posicoes), contagens
     )
 
 
