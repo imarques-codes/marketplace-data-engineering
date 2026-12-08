@@ -18,7 +18,7 @@ permissions:
 # Grupo exclusivo dos testes de preços.
 # Não interfere no grupo OAuth da produção.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/feature/historico-rankings-mlb' && 'marketplace-ranking-historico' || github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' && 'marketplace-ranking-inteligencia' || 'marketplace-precos-teste' }}
+  group: ${{ github.ref == 'refs/heads/feature/rankings-bronze-silver' && 'marketplace-rankings-preparacao' || github.ref == 'refs/heads/feature/historico-rankings-mlb' && 'marketplace-ranking-historico' || github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' && 'marketplace-ranking-inteligencia' || 'marketplace-precos-teste' }}
   cancel-in-progress: false
 
 jobs:
@@ -345,5 +345,56 @@ jobs:
         with:
           name: snapshot-ranking-mlb
           path: artefatos_rankings/*.json
+          if-no-files-found: error
+          retention-days: 7
+
+  preparar_rankings_bronze_silver:
+    name: Preparar Bronze e Silver de rankings sem Databricks
+    # Eu só reutilizo o artefato já validado quando recebo autorização específica nesta branch.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'imarques-codes/marketplace-data-engineering' &&
+      github.ref == 'refs/heads/feature/rankings-bronze-silver' &&
+      github.run_attempt == '1' &&
+      inputs.categoria == 'AUTORIZO_PREPARAR_RANKINGS_BRONZE_SILVER_V1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Baixar somente o código da preparação
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Executar testes offline da preparação
+        run: python -m unittest discover -s tests -p 'test_preparar_rankings_medallion.py' -q
+
+      - name: Recuperar snapshot original confirmado
+        uses: actions/download-artifact@v4
+        with:
+          name: snapshot-ranking-mlb
+          run-id: 48113704484
+          github-token: ${{ github.token }}
+          path: snapshot_entrada
+
+      - name: Preparar arquivos Bronze e Silver localmente
+        run: >-
+          python -B -m src.ingestao.preparar_rankings_medallion
+          --entrada snapshot_entrada/ranking_MLB432825_20261208_170426_294609.json
+          --saida preparacao_rankings
+
+      - name: Publicar arquivos preparados para revisão
+        uses: actions/upload-artifact@v4
+        with:
+          name: rankings-bronze-silver-preparados
+          path: preparacao_rankings/
           if-no-files-found: error
           retention-days: 7
