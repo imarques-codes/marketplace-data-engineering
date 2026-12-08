@@ -56,6 +56,8 @@ class TestSondaRankingsMercado(unittest.TestCase):
         self.leitor = leitor.start()
         self.addCleanup(leitor.stop)
 
+        # Eu preservo o cliente real para testar os bloqueios sem usar o mock do orquestrador.
+        self.classe_cliente_real = sonda._ClienteRankingUnico
         cliente = patch.object(sonda, "_ClienteRankingUnico")
         self.cliente = cliente.start()
         self.addCleanup(cliente.stop)
@@ -175,7 +177,7 @@ class TestSondaRankingsMercado(unittest.TestCase):
         self.assertNotIn(TOKEN_FICTICIO, saida.getvalue() + erros.getvalue())
 
     def test_cliente_limita_a_uma_requisicao_sem_redirecionamento(self):
-        cliente = sonda._ClienteRankingUnico()
+        cliente = self.classe_cliente_real()
         resposta = Mock(status_code=200)
         with patch.object(cliente._sessao, "get", return_value=resposta) as rede:
             cliente.get(
@@ -198,7 +200,7 @@ class TestSondaRankingsMercado(unittest.TestCase):
         cliente.close()
 
     def test_cliente_bloqueia_endpoint_alternativo_antes_da_rede(self):
-        cliente = sonda._ClienteRankingUnico()
+        cliente = self.classe_cliente_real()
         with patch.object(cliente._sessao, "get") as rede:
             with self.assertRaises(ErroRankingMercadoLivre):
                 cliente.get(
