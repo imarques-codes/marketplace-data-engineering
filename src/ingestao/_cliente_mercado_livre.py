@@ -72,7 +72,17 @@ def _requisitar(cliente_http, caminho, cabecalhos, parametros):
     raise ErroConsultaMercadoLivre(mensagem)
 
 
-def obter_json(caminho, token_acesso, *, cliente_http, parametros=None):
+def obter_json(
+    caminho,
+    token_acesso,
+    *,
+    cliente_http,
+    parametros=None,
+    formato_novo=False,
+    novo_dominio=False,
+    tipo_resposta=dict,
+    aceitar_sem_conteudo=False,
+):
     """Eu consulto a API com um cliente compatível com Session.get e token no cabeçalho."""
     # Eu rejeito tokens ausentes ou com caracteres incompatíveis com o cabeçalho HTTP.
     if not isinstance(token_acesso, str) or not re.fullmatch(
@@ -81,6 +91,11 @@ def obter_json(caminho, token_acesso, *, cliente_http, parametros=None):
         raise ValueError("Access Token ausente ou inválido.")
 
     cabecalhos = {"Authorization": f"Bearer {token_acesso}", "Accept": "application/json"}
+    if formato_novo:
+        cabecalhos["x-format-new"] = "true"
+    if novo_dominio:
+        cabecalhos["X-New-Domain"] = "true"
+
     # Eu permito no máximo uma repetição controlada após um HTTP 429.
     for tentativa in range(2):
         resposta = _requisitar(cliente_http, caminho, cabecalhos, parametros)
@@ -95,7 +110,9 @@ def obter_json(caminho, token_acesso, *, cliente_http, parametros=None):
             break
         sleep(espera)
 
-    # Eu interrompo a consulta quando o servidor não retorna HTTP 200.
+    # Eu aceito HTTP 204 apenas quando o contrato do recurso prevê ausência de conteúdo.
+    if codigo == 204 and aceitar_sem_conteudo:
+        return None
     if codigo != 200:
         mensagem = MENSAGENS_HTTP.get(codigo, "Resposta HTTP inesperada do Mercado Livre.")
         raise ErroConsultaMercadoLivre(mensagem, codigo_http=codigo)
@@ -106,6 +123,6 @@ def obter_json(caminho, token_acesso, *, cliente_http, parametros=None):
     except ValueError:
         conteudo = None
 
-    if not isinstance(conteudo, dict):
+    if not isinstance(conteudo, tipo_resposta):
         raise RespostaInvalidaMercadoLivre("JSON inválido ou em formato inesperado na resposta.")
     return conteudo
