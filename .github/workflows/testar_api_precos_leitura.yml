@@ -15,9 +15,12 @@ on:
 permissions:
   contents: read
 
-# Eu separo a fila da sonda de anúncios da fila do experimento de preços.
+# Eu separo as filas de validação do experimento de preços e de cada etapa de leitura.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/etapa-4-validacao-anuncios' && 'marketplace-validacao-anuncios' || 'marketplace-precos-teste' }}
+  group: >-
+    ${{ github.ref == 'refs/heads/etapa-5-validacao-estoque' && 'marketplace-validacao-estoque' ||
+    github.ref == 'refs/heads/etapa-4-validacao-anuncios' && 'marketplace-validacao-anuncios' ||
+    'marketplace-precos-teste' }}
   cancel-in-progress: false
 
 jobs:
@@ -336,3 +339,38 @@ jobs:
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
           CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
         run: python -B -m src.ingestao.executar_validacao_anuncios
+
+  validar_estoque_etapa_5:
+    name: Validar leitura de anúncios e estoque
+    # Eu exijo confirmação própria da Etapa 5 para impedir envios repetidos ou fora da branch autorizada.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'imarques-codes/marketplace-data-engineering' &&
+      github.ref == 'refs/heads/etapa-5-validacao-estoque' &&
+      github.run_attempt == '1' &&
+      inputs.categoria == 'AUTORIZO_SONDA_ESTOQUE_ETAPA_5'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Baixar o código da validação
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependências do projeto
+        run: python -m pip install --disable-pip-version-check --quiet -r requirements.txt
+
+      - name: Executar a amostra de anúncios e estoque
+        env:
+          AUTORIZACAO_SONDA_ESTOQUE: ${{ inputs.categoria }}
+          MERCADO_LIVRE_SELLER_ID: ${{ secrets.MERCADO_LIVRE_SELLER_ID }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+        run: python -B -m src.ingestao.executar_validacao_estoque

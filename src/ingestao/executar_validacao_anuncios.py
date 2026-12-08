@@ -1,5 +1,6 @@
 """Eu preparo uma sonda única de anúncios com a credencial confirmada do Databricks."""
 
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 import json
 import os
@@ -24,10 +25,17 @@ from src.ingestao.validar_permissoes_mercado_livre import (
 
 REPOSITORIO = "imarques-codes/marketplace-data-engineering"
 REFERENCIA_BRANCH = "refs/heads/etapa-4-validacao-anuncios"
-REFERENCIA_WORKFLOW = f"{REPOSITORIO}/.github/workflows/testar_api_precos_leitura.yml@{REFERENCIA_BRANCH}"
+CAMINHO_WORKFLOW = f"{REPOSITORIO}/.github/workflows/testar_api_precos_leitura.yml"
 CONFIRMACAO_MANUAL = "AUTORIZO_SONDA_ANUNCIOS_ETAPA_4"
 MARGEM_EXPIRACAO = timedelta(minutes=10)
 RECURSO = RecursoValidacao.ANUNCIOS
+
+
+@dataclass(frozen=True)
+class _CredencialSonda:
+    vendedor_id: int = field(repr=False)
+    token: str = field(repr=False)
+    expira_em: datetime
 
 
 class _LeituraDatabricks(HTTPRedirectHandler):
@@ -45,15 +53,15 @@ class _LeituraDatabricks(HTTPRedirectHandler):
         return None
 
 
-def _execucao_autorizada():
+def _execucao_autorizada(referencia_branch, confirmacao_manual, variavel_autorizacao):
     return (
         os.getenv("GITHUB_ACTIONS") == "true"
         and os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch"
         and os.getenv("GITHUB_REPOSITORY") == REPOSITORIO
-        and os.getenv("GITHUB_REF") == REFERENCIA_BRANCH
-        and os.getenv("GITHUB_WORKFLOW_REF") == REFERENCIA_WORKFLOW
+        and os.getenv("GITHUB_REF") == referencia_branch
+        and os.getenv("GITHUB_WORKFLOW_REF") == f"{CAMINHO_WORKFLOW}@{referencia_branch}"
         and os.getenv("GITHUB_RUN_ATTEMPT") == "1"
-        and os.getenv("AUTORIZACAO_SONDA_ANUNCIOS") == CONFIRMACAO_MANUAL
+        and os.getenv(variavel_autorizacao) == confirmacao_manual
     )
 
 
@@ -79,12 +87,19 @@ def _expiracao(emitido_em, duracao, agora):
     return obtido_em.astimezone(timezone.utc) + timedelta(seconds=duracao)
 
 
-def _executar(agora=None):
-    if not _execucao_autorizada():
-        return ResultadoValidacao(RECURSO, "aguardando_autorizacao")
+def _situacao_expiracao(expira_em, agora):
+    # Eu exijo mais de dez minutos restantes para evitar iniciar a consulta no limite da validade.
+    if expira_em <= agora:
+        return "token_expirado"
+    if expira_em <= agora + MARGEM_EXPIRACAO:
+        return "token_proximo_do_vencimento"
+    return None
 
+
+def _preparar_validacao(agora=None):
+    """Eu preparo a credencial em memória depois que o acionamento manual é validado."""
     if os.getenv("RUNNER_DEBUG") == "1" or os.getenv("SSLKEYLOGFILE") or _depuracao_http_ativa():
-        return ResultadoValidacao(RECURSO, "depuracao_http_ativa")
+        return "depuracao_http_ativa", None
 
     vendedor = os.getenv("MERCADO_LIVRE_SELLER_ID", "")
     host = os.getenv("DATABRICKS_HOST", "")
@@ -95,16 +110,16 @@ def _executar(agora=None):
         or not os.getenv("DATABRICKS_TOKEN")
         or not chave
     ):
-        return ResultadoValidacao(RECURSO, "configuracao_invalida")
+        return "configuracao_invalida", None
 
     # Eu uso um opener direto neste processo para proteger o cabeçalho de autorização do Databricks.
     install_opener(build_opener(ProxyHandler({}), _LeituraDatabricks(host)))
     try:
         token, emitido_em, duracao = _ler_credencial_confirmada(chave)
     except (OSError, RuntimeError):
-        return ResultadoValidacao(RECURSO, "armazenamento_indisponivel")
+        return "armazenamento_indisponivel", None
     except (KeyError, TypeError, ValueError):
-        return ResultadoValidacao(RECURSO, "credencial_invalida")
+        return "credencial_invalida", None
 
     agora = datetime.now(timezone.utc) if agora is None else agora
     try:
@@ -112,15 +127,23 @@ def _executar(agora=None):
             raise ValueError("Token de acesso inválido.")
         expira_em = _expiracao(emitido_em, duracao, agora)
     except (TypeError, ValueError, OverflowError):
-        return ResultadoValidacao(RECURSO, "credencial_invalida")
+        return "credencial_invalida", None
 
-    # Eu exijo mais de dez minutos restantes para evitar iniciar a consulta no limite da validade.
-    if expira_em <= agora:
-        return ResultadoValidacao(RECURSO, "token_expirado")
-    if expira_em <= agora + MARGEM_EXPIRACAO:
-        return ResultadoValidacao(RECURSO, "token_proximo_do_vencimento")
+    situacao = _situacao_expiracao(expira_em, agora)
+    if situacao is not None:
+        return situacao, None
+    return None, _CredencialSonda(int(vendedor), token, expira_em)
 
-    return validar_permissao(RECURSO, int(vendedor), token_acesso=token, autorizacao_explicita=True)
+
+def _executar(agora=None):
+    if not _execucao_autorizada(REFERENCIA_BRANCH, CONFIRMACAO_MANUAL, "AUTORIZACAO_SONDA_ANUNCIOS"):
+        return ResultadoValidacao(RECURSO, "aguardando_autorizacao")
+
+    situacao, credencial = _preparar_validacao(agora)
+    if situacao is not None:
+        return ResultadoValidacao(RECURSO, situacao)
+
+    return validar_permissao(RECURSO, credencial.vendedor_id, token_acesso=credencial.token, autorizacao_explicita=True)
 
 
 def main():

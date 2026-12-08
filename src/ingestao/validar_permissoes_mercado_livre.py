@@ -1,7 +1,7 @@
 """Eu preparo sondas independentes de leitura para os recursos do Mercado Livre."""
 
 from contextlib import closing
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 import http.client
 import logging
@@ -61,6 +61,12 @@ class ResultadoValidacao:
     situacao: str
     codigo_http: int | None = None
     resposta_compativel: bool | None = None
+
+
+@dataclass(frozen=True)
+class _RetornoSonda:
+    resultado: ResultadoValidacao
+    dados: object | None = field(default=None, repr=False)
 
 
 class _ForaDoEscopo(RuntimeError):
@@ -134,25 +140,26 @@ class _ClienteSonda:
 def _sondar(recurso, identificador, token_acesso, sonda, *, vendedor_id, periodo):
     match recurso:
         case RecursoValidacao.ANUNCIOS:
-            listar_anuncios(identificador, token_acesso, cliente_http=sonda, limite=1, max_paginas=1)
+            return listar_anuncios(identificador, token_acesso, cliente_http=sonda, limite=1, max_paginas=1)
         case RecursoValidacao.ANUNCIO:
             if type(vendedor_id) is not int or vendedor_id <= 0:
                 raise ValueError("Informe o vendedor proprietário do anúncio.")
             anuncio = consultar_anuncio(identificador, token_acesso, cliente_http=sonda)
             if anuncio.vendedor_id != vendedor_id:
                 raise RespostaInvalidaMercadoLivre("O anúncio retornado pertence a outro vendedor.")
+            return anuncio
         case RecursoValidacao.ESTOQUE:
-            consultar_estoque_user_product(identificador, token_acesso, cliente_http=sonda)
+            return consultar_estoque_user_product(identificador, token_acesso, cliente_http=sonda)
         case RecursoValidacao.PEDIDOS:
-            listar_pedidos(identificador, periodo, token_acesso, cliente_http=sonda, limite=1, max_paginas=1)
+            return listar_pedidos(identificador, periodo, token_acesso, cliente_http=sonda, limite=1, max_paginas=1)
         case RecursoValidacao.PEDIDO:
-            consultar_pedido(identificador, vendedor_id, token_acesso, cliente_http=sonda)
+            return consultar_pedido(identificador, vendedor_id, token_acesso, cliente_http=sonda)
         case RecursoValidacao.ENVIOS_PEDIDO:
-            listar_envios_pedido(identificador, token_acesso, cliente_http=sonda)
+            return listar_envios_pedido(identificador, token_acesso, cliente_http=sonda)
         case RecursoValidacao.ENVIO:
-            consultar_envio(identificador, token_acesso, cliente_http=sonda)
+            return consultar_envio(identificador, token_acesso, cliente_http=sonda)
         case RecursoValidacao.VISITAS:
-            consultar_visitas(identificador, periodo, token_acesso, cliente_http=sonda)
+            return consultar_visitas(identificador, periodo, token_acesso, cliente_http=sonda)
 
 
 def _resultado_http(recurso, codigo, *, resposta_validada):
@@ -164,6 +171,58 @@ def _resultado_http(recurso, codigo, *, resposta_validada):
     return ResultadoValidacao(recurso, situacao, codigo, compatibilidade)
 
 
+def _executar_sonda(
+    recurso,
+    identificador=None,
+    *,
+    token_acesso=None,
+    autorizacao_explicita=False,
+    vendedor_id=None,
+    periodo=None,
+) -> _RetornoSonda:
+    """Eu mantenho os dados normalizados em memória para encadear sondas autorizadas."""
+    try:
+        recurso = RecursoValidacao(recurso)
+    except (TypeError, ValueError):
+        raise ValueError("Recurso de validação desconhecido.") from None
+
+    if autorizacao_explicita is not True:
+        return _RetornoSonda(ResultadoValidacao(recurso, "aguardando_autorizacao"))
+
+    if _depuracao_http_ativa():
+        return _RetornoSonda(ResultadoValidacao(recurso, "depuracao_http_ativa"))
+
+    if type(identificador) not in (int, str) or not isinstance(token_acesso, str) or not token_acesso:
+        return _RetornoSonda(ResultadoValidacao(recurso, "entrada_invalida"))
+
+    url_permitida = URL_API + _ROTAS[recurso].format(id=identificador)
+    sonda = None
+    try:
+        with closing(HTTPAdapter(max_retries=0)) as adaptador:
+            with closing(_ClienteSonda(adaptador, url_permitida)) as sonda:
+                dados = _sondar(recurso, identificador, token_acesso, sonda, vendedor_id=vendedor_id, periodo=periodo)
+    except _DepuracaoHTTPAtiva:
+        return _RetornoSonda(ResultadoValidacao(recurso, "depuracao_http_ativa"))
+    except _ForaDoEscopo:
+        return _RetornoSonda(ResultadoValidacao(recurso, "fora_do_escopo", sonda.codigo_http))
+    except RespostaInvalidaMercadoLivre:
+        return _RetornoSonda(ResultadoValidacao(recurso, "resposta_incompativel", sonda.codigo_http, False))
+    except ErroConsultaMercadoLivre:
+        return _RetornoSonda(_resultado_http(recurso, sonda.codigo_http, resposta_validada=False))
+    except (OSError, HTTPError):
+        # Eu devolvo apenas o código observado se a abertura, a leitura ou o fechamento do transporte falhar.
+        codigo_http = sonda.codigo_http if sonda is not None else None
+        return _RetornoSonda(ResultadoValidacao(recurso, "falha_transporte", codigo_http))
+    except ValueError:
+        codigo_http = sonda.codigo_http if sonda is not None else None
+        return _RetornoSonda(ResultadoValidacao(recurso, "entrada_invalida", codigo_http))
+
+    if sonda.codigo_http is None:
+        return _RetornoSonda(ResultadoValidacao(recurso, "consulta_indisponivel"))
+    resultado = _resultado_http(recurso, sonda.codigo_http, resposta_validada=True)
+    return _RetornoSonda(resultado, dados if sonda.codigo_http == 200 else None)
+
+
 def validar_permissao(
     recurso,
     identificador=None,
@@ -173,41 +232,12 @@ def validar_permissao(
     vendedor_id=None,
     periodo=None,
 ) -> ResultadoValidacao:
-    """Eu executo uma única sonda com token fornecido quando recebo autorização explícita para o recurso."""
-    try:
-        recurso = RecursoValidacao(recurso)
-    except (TypeError, ValueError):
-        raise ValueError("Recurso de validação desconhecido.") from None
-
-    if autorizacao_explicita is not True:
-        return ResultadoValidacao(recurso, "aguardando_autorizacao")
-
-    if _depuracao_http_ativa():
-        return ResultadoValidacao(recurso, "depuracao_http_ativa")
-
-    if type(identificador) not in (int, str) or not isinstance(token_acesso, str) or not token_acesso:
-        return ResultadoValidacao(recurso, "entrada_invalida")
-
-    url_permitida = URL_API + _ROTAS[recurso].format(id=identificador)
-    sonda = None
-    try:
-        with closing(HTTPAdapter(max_retries=0)) as adaptador:
-            with closing(_ClienteSonda(adaptador, url_permitida)) as sonda:
-                _sondar(recurso, identificador, token_acesso, sonda, vendedor_id=vendedor_id, periodo=periodo)
-    except _DepuracaoHTTPAtiva:
-        return ResultadoValidacao(recurso, "depuracao_http_ativa")
-    except _ForaDoEscopo:
-        return ResultadoValidacao(recurso, "fora_do_escopo", sonda.codigo_http)
-    except RespostaInvalidaMercadoLivre:
-        return ResultadoValidacao(recurso, "resposta_incompativel", sonda.codigo_http, False)
-    except ErroConsultaMercadoLivre:
-        return _resultado_http(recurso, sonda.codigo_http, resposta_validada=False)
-    except (OSError, HTTPError):
-        # Eu devolvo apenas o código observado se a abertura, a leitura ou o fechamento do transporte falhar.
-        return ResultadoValidacao(recurso, "falha_transporte", sonda.codigo_http if sonda is not None else None)
-    except ValueError:
-        return ResultadoValidacao(recurso, "entrada_invalida", sonda.codigo_http if sonda is not None else None)
-
-    if sonda.codigo_http is None:
-        return ResultadoValidacao(recurso, "consulta_indisponivel")
-    return _resultado_http(recurso, sonda.codigo_http, resposta_validada=True)
+    """Eu devolvo somente os metadados de uma sonda explicitamente autorizada."""
+    return _executar_sonda(
+        recurso,
+        identificador,
+        token_acesso=token_acesso,
+        autorizacao_explicita=autorizacao_explicita,
+        vendedor_id=vendedor_id,
+        periodo=periodo,
+    ).resultado
