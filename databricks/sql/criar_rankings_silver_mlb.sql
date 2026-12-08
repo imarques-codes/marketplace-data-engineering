@@ -78,20 +78,31 @@ CREATE TABLE IF NOT EXISTS marketplace.silver.rankings_mercado_mlb (
 USING DELTA
 COMMENT 'Histórico de posições observadas em rankings MLB; não representa unidades vendidas ou faturamento';
 
--- Eu bloqueio uma coleta conflitante para a mesma categoria e instante de observação.
+-- Eu comparo as posições já persistidas com a fonte e bloqueio diferenças, mesmo com hash igual.
+WITH existentes AS (
+  SELECT categoria_id, coletado_em_utc, posicao_ranking, tipo_entidade, entidade_id, snapshot_sha256
+  FROM marketplace.silver.rankings_mercado_mlb
+  WHERE categoria_id = 'MLB432825'
+    AND coletado_em_utc = to_timestamp('2026-12-08T17:04:26.294609+00:00')
+),
+candidatos AS (
+  SELECT categoria_id, coletado_em_utc, posicao_ranking, tipo_entidade, entidade_id, snapshot_sha256
+  FROM vw_ranking_mlb_silver_candidatos
+),
+diferencas AS (
+  (SELECT * FROM existentes EXCEPT SELECT * FROM candidatos)
+  UNION ALL
+  (SELECT * FROM candidatos EXCEPT SELECT * FROM existentes)
+)
 SELECT assert_true(
-  COUNT(*) = 0
+  (SELECT COUNT(*) FROM existentes) = 0
   OR (
-    COUNT(*) = 20
-    AND COUNT(DISTINCT snapshot_sha256) = 1
-    AND MIN(snapshot_sha256) = '12b5595feaa8a2842c2c389eb08f3f58b37786f5f20a7deb3672c2ce01874959'
-    AND COUNT(DISTINCT posicao_ranking) = 20
+    (SELECT COUNT(*) FROM existentes) = 20
+    AND (SELECT COUNT(DISTINCT posicao_ranking) FROM existentes) = 20
+    AND (SELECT COUNT(*) FROM diferencas) = 0
   ),
   'Há linhas Silver parciais ou conflitantes para a mesma coleta.'
-) AS verificacao_conflitos
-FROM marketplace.silver.rankings_mercado_mlb
-WHERE categoria_id = 'MLB432825'
-  AND coletado_em_utc = to_timestamp('2026-12-08T17:04:26.294609+00:00');
+) AS verificacao_conflitos;
 
 -- Eu insiro as 20 posições somente se ainda não existirem, preservando observações anteriores.
 MERGE INTO marketplace.silver.rankings_mercado_mlb AS destino
