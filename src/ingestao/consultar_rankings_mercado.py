@@ -75,12 +75,12 @@ def _normalizar_resposta(categoria_id, dados, agora):
         identificador = elemento.get("id")
         tipo = elemento.get("type")
         posicao = elemento.get("position")
-        padrao = PADRAO_USER_PRODUCT if tipo == "USER_PRODUCT" else PADRAO_ITEM_PRODUTO
+        padroes = (PADRAO_USER_PRODUCT,) if tipo == "USER_PRODUCT" else (PADRAO_ITEM_PRODUTO, PADRAO_USER_PRODUCT) if tipo == "ITEM" else (PADRAO_ITEM_PRODUTO,)
         if (
             not isinstance(tipo, str)
             or tipo not in TIPOS_PERMITIDOS
             or not isinstance(identificador, str)
-            or not padrao.fullmatch(identificador)
+            or not any(padrao.fullmatch(identificador) for padrao in padroes)
             or type(posicao) is not int
             or not 1 <= posicao <= LIMITE_RANKING
             or posicao in posicoes_vistas
