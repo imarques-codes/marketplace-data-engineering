@@ -1,9 +1,11 @@
 """Eu consulto pedidos e retenho somente os campos necessários às métricas."""
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from typing import Literal
 
 from src.ingestao._cliente_mercado_livre import RespostaInvalidaMercadoLivre, obter_json
 from src.ingestao._periodo_mercado_livre import PeriodoConsulta, ler_data_api
@@ -46,11 +48,14 @@ class Pedido:
 
 @dataclass(frozen=True)
 class ConsultaPedidos:
+    """Eu informo a cobertura histórica da janela e o total da parte efetivamente consultada."""
+
     vendedor_id: int
     periodo: PeriodoConsulta
     pedidos: tuple[Pedido, ...]
-    total_informado: int
+    total_informado: int | None
     completa: bool
+    cobertura_historica: Literal["integral", "parcial", "indisponivel"] = "integral"
 
 
 def _inteiro_positivo(valor):
@@ -113,8 +118,8 @@ def _ler_pedido(dados, vendedor_id):
     ):
         raise RespostaInvalidaMercadoLivre("Dados de pedido inválidos para o vendedor consultado.")
 
-    # Eu deduplico linhas idênticas do mesmo pedido e preservo variações ou valores diferentes.
-    itens = tuple(dict.fromkeys(_ler_item(item, moeda) for item in dados_itens))
+    # Eu preservo cada linha porque o contrato de order_items não identifica linhas pelos campos normalizados.
+    itens = tuple(_ler_item(item, moeda) for item in dados_itens)
     return Pedido(
         identificador,
         vendedor_id,
@@ -140,10 +145,30 @@ def consultar_pedido(pedido_id, vendedor_id, token_acesso, *, cliente_http) -> P
     return pedido
 
 
+def _limite_retencao(referencia):
+    if referencia is None:
+        referencia = datetime.now(timezone.utc)
+    elif not isinstance(referencia, datetime) or referencia.utcoffset() is None:
+        raise ValueError("A referência da retenção deve incluir o fuso horário.")
+
+    # Eu recuo doze meses de calendário em UTC e ajusto o dia quando fevereiro tem menos dias.
+    referencia = referencia.astimezone(timezone.utc)
+    ano = referencia.year - 1
+    dia = min(referencia.day, monthrange(ano, referencia.month)[1])
+    return referencia.replace(year=ano, day=dia)
+
+
 def listar_pedidos(
-    vendedor_id, periodo, token_acesso, *, cliente_http, limite=LIMITE_PAGINA_PEDIDOS, max_paginas=10
+    vendedor_id,
+    periodo,
+    token_acesso,
+    *,
+    cliente_http,
+    limite=LIMITE_PAGINA_PEDIDOS,
+    max_paginas=10,
+    referencia=None,
 ) -> ConsultaPedidos:
-    """Eu consulto pedidos criados no período e sinalizo se o limite interrompeu a paginação."""
+    """Eu consulto a parte disponível da janela e sinalizo se o histórico ou a paginação está incompleto."""
     if not _inteiro_positivo(vendedor_id):
         raise ValueError("Identificador de vendedor inválido.")
     if not isinstance(periodo, PeriodoConsulta) or any(
@@ -153,11 +178,21 @@ def listar_pedidos(
     if not _inteiro_positivo(limite) or limite > LIMITE_PAGINA_PEDIDOS or not _inteiro_positivo(max_paginas):
         raise ValueError("Limites de paginação inválidos para a consulta de pedidos.")
 
+    limite_retencao = _limite_retencao(referencia)
+    if periodo.fim <= limite_retencao:
+        return ConsultaPedidos(
+            vendedor_id, periodo, (), None, completa=False, cobertura_historica="indisponivel"
+        )
+
+    # Eu restrinjo a busca à parte retida e mantenho a janela solicitada para avaliar a conversão.
+    inicio_consulta = max(periodo.inicio, limite_retencao)
+    cobertura_historica = "parcial" if inicio_consulta > periodo.inicio else "integral"
+
     # Eu peço explicitamente os status documentados para incluir cancelados na busca por vendedor.
     filtros = {
         "seller": vendedor_id,
         "order.status": ",".join(STATUS_PEDIDOS),
-        "order.date_created.from": periodo.inicio.isoformat(timespec="milliseconds"),
+        "order.date_created.from": inicio_consulta.isoformat(timespec="milliseconds"),
         "order.date_created.to": periodo.fim.isoformat(timespec="milliseconds"),
         "sort": "date_asc",
         "limit": limite,
@@ -165,6 +200,7 @@ def listar_pedidos(
 
     pedidos = {}
     offset = 0
+    total_informado = None
     for _ in range(max_paginas):
         dados = obter_json(
             "/orders/search",
@@ -185,10 +221,13 @@ def listar_pedidos(
             or type(offset_retornado) is not int or offset_retornado != offset
             or not _inteiro_positivo(limite_retornado) or limite_retornado > limite
             or len(resultados) > limite_retornado
-            or (resultados and offset + len(resultados) > total)
-            or (not resultados and offset < total)
         ):
             raise RespostaInvalidaMercadoLivre("Paginação inconsistente na listagem de pedidos.")
+        if total_informado is not None and total != total_informado:
+            raise RespostaInvalidaMercadoLivre("O total informado de pedidos mudou entre as páginas.")
+        if (resultados and offset + len(resultados) > total) or (not resultados and offset < total):
+            raise RespostaInvalidaMercadoLivre("Paginação inconsistente na listagem de pedidos.")
+        total_informado = total
 
         for registro in resultados:
             pedido = _ler_pedido(registro, vendedor_id)
@@ -197,11 +236,20 @@ def listar_pedidos(
             pedidos[pedido.id] = pedido
 
         offset += len(resultados)
-        if offset >= total:
+        if offset == total:
             break
 
-    # Eu aplico o fim exclusivo localmente porque o filtro da API trabalha com precisão de horas.
+    # Eu comparo a quantidade de IDs distintos com o total da API antes de aplicar o recorte exato das datas.
+    paginacao_completa = offset == total_informado == len(pedidos)
+    # Eu aplico o início retido e o fim exclusivo localmente porque a API filtra com precisão de horas.
     pedidos_no_periodo = tuple(
-        pedido for pedido in pedidos.values() if periodo.inicio <= pedido.criado_em < periodo.fim
+        pedido for pedido in pedidos.values() if inicio_consulta <= pedido.criado_em < periodo.fim
     )
-    return ConsultaPedidos(vendedor_id, periodo, pedidos_no_periodo, total, completa=offset >= total)
+    return ConsultaPedidos(
+        vendedor_id,
+        periodo,
+        pedidos_no_periodo,
+        total_informado,
+        completa=paginacao_completa and cobertura_historica == "integral",
+        cobertura_historica=cobertura_historica,
+    )

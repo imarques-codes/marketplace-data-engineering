@@ -17,6 +17,7 @@ API = "https://api.mercadolibre.com"
 TOKEN = "token_ficticio"
 VENDEDOR = 123
 ANUNCIO = "MLB101"
+REFERENCIA = datetime.fromisoformat("2026-12-08T12:00:00Z")
 PERIODO = PeriodoConsulta(
     datetime.fromisoformat("2026-11-30T21:00:00-03:00"),
     datetime.fromisoformat("2026-12-02T21:00:00-03:00"),
@@ -61,23 +62,29 @@ def pagina(pedidos, *, offset=0, total=None, limite=50):
     })
 
 
+def pedidos_no_periodo(cliente_http, *, periodo=PERIODO, referencia=REFERENCIA, **opcoes):
+    return listar_pedidos(VENDEDOR, periodo, TOKEN, cliente_http=cliente_http, referencia=referencia, **opcoes)
+
+
 class TestPedidos(unittest.TestCase):
     def setUp(self):
         self.cliente = Mock(spec_set=["get"])
 
     def listar(self, **kwargs):
-        return listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente, **kwargs)
+        return pedidos_no_periodo(self.cliente, **kwargs)
 
     def test_pagina_por_vendedor_e_data_e_aplica_fim_exclusivo(self):
-        repetido = pedido(101, date_created="2026-12-01T00:00:00Z")
+        inicio = pedido(101, date_created="2026-12-01T00:00:00Z")
+        fim = pedido(103, date_created="2026-12-03T00:00:00Z")
         self.cliente.get.side_effect = [
-            pagina([repetido, pedido(102, status="cancelled")], total=4, limite=2),
-            pagina([repetido, pedido(103, date_created="2026-12-03T00:00:00Z")], offset=2, total=4, limite=2),
+            pagina([inicio, pedido(102, status="cancelled")], total=4, limite=2),
+            pagina([pedido(104), fim], offset=2, total=4, limite=2),
         ]
 
         consulta = self.listar(limite=2)
 
-        self.assertEqual([p.id for p in consulta.pedidos], [101, 102])
+        self.assertEqual([p.id for p in consulta.pedidos], [101, 102, 104])
+        self.assertEqual(consulta.total_informado, 4)
         self.assertTrue(consulta.completa)
         chamadas = self.cliente.get.call_args_list
         self.assertEqual([c.args[0] for c in chamadas], [f"{API}/orders/search"] * 2)
@@ -97,6 +104,98 @@ class TestPedidos(unittest.TestCase):
         self.assertEqual(consulta.total_informado, 4)
         self.cliente.get.assert_called_once()
 
+    def test_paginas_com_pedido_repetido_impedem_completude_e_conversao(self):
+        repetido = pedido(101)
+        self.cliente.get.side_effect = [
+            pagina([repetido], total=2, limite=1),
+            pagina([repetido], offset=1, total=2, limite=1),
+        ]
+
+        consulta = self.listar(limite=1)
+        conversao = calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, PERIODO, 20))
+
+        self.assertEqual(consulta.total_informado, 2)
+        self.assertEqual([p.id for p in consulta.pedidos], [101])
+        self.assertFalse(consulta.completa)
+        self.assertFalse(calcular_metricas(consulta).consulta_completa)
+        self.assertEqual(conversao.pedidos_pagos, 1)
+        self.assertIsNone(conversao.taxa_percentual)
+
+    def test_rejeita_quando_o_total_aumenta_ou_diminui_entre_paginas(self):
+        for segunda_pagina in (
+            pagina([pedido(102)], offset=1, total=3, limite=1),
+            pagina([], offset=1, total=1, limite=1),
+        ):
+            with self.subTest(segunda_pagina=segunda_pagina):
+                self.cliente.get.side_effect = [pagina([pedido(101)], total=2, limite=1), segunda_pagina]
+                with self.assertRaisesRegex(RespostaInvalidaMercadoLivre, "total informado.*mudou"):
+                    self.listar(limite=1)
+
+    def test_periodo_fora_da_retencao_retorna_indisponibilidade_sem_get(self):
+        for instante in ("2027-12-03T00:00:00Z", "2027-12-04T00:00:00Z"):
+            with self.subTest(instante=instante):
+                consulta = self.listar(referencia=datetime.fromisoformat(instante))
+                conversao = calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, PERIODO, 20))
+
+                self.assertEqual(consulta.periodo, PERIODO)
+                self.assertEqual(consulta.cobertura_historica, "indisponivel")
+                self.assertEqual(consulta.pedidos, ())
+                self.assertIsNone(consulta.total_informado)
+                self.assertFalse(consulta.completa)
+                self.assertIsNone(conversao.taxa_percentual)
+        self.cliente.get.assert_not_called()
+
+    def test_periodo_parcial_consulta_e_conta_somente_pedidos_a_partir_do_corte(self):
+        antes_do_corte = pedido(101, date_created="2026-12-02T00:29:59Z")
+        no_corte = pedido(102, date_created="2026-12-02T00:30:00Z")
+        self.cliente.get.return_value = pagina([antes_do_corte, no_corte])
+
+        consulta = self.listar(referencia=datetime.fromisoformat("2027-12-01T21:30:00-03:00"))
+        conversao = calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, PERIODO, 20))
+
+        self.assertEqual(consulta.periodo, PERIODO)
+        self.assertEqual(consulta.cobertura_historica, "parcial")
+        self.assertEqual(consulta.total_informado, 2)
+        self.assertEqual([p.id for p in consulta.pedidos], [102])
+        self.assertFalse(consulta.completa)
+        self.assertIsNone(conversao.taxa_percentual)
+        self.cliente.get.assert_called_once()
+        parametros = self.cliente.get.call_args.kwargs["params"]
+        self.assertEqual(parametros["order.date_created.from"], "2026-12-02T00:30:00.000+00:00")
+        self.assertEqual(parametros["order.date_created.to"], "2026-12-03T00:00:00.000+00:00")
+
+    def test_periodo_inteiro_dentro_da_retencao_com_busca_vazia_permite_conversao_zero(self):
+        self.cliente.get.return_value = pagina([])
+
+        consulta = self.listar(referencia=datetime.fromisoformat("2027-12-01T00:00:00Z"))
+        conversao = calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, PERIODO, 20))
+
+        self.assertEqual(consulta.cobertura_historica, "integral")
+        self.assertEqual(consulta.total_informado, 0)
+        self.assertTrue(consulta.completa)
+        self.assertEqual(conversao.taxa_percentual, Decimal(0))
+        self.cliente.get.assert_called_once()
+
+    def test_retencao_usa_meses_de_calendario_em_ano_bissexto(self):
+        periodo = PeriodoConsulta(
+            datetime.fromisoformat("2027-02-28T09:00:00Z"), datetime.fromisoformat("2027-03-01T00:00:00Z")
+        )
+        self.cliente.get.return_value = pagina([])
+
+        consulta = self.listar(periodo=periodo, referencia=datetime.fromisoformat("2028-02-29T09:15:00Z"))
+
+        self.assertEqual(consulta.cobertura_historica, "parcial")
+        self.assertEqual(consulta.total_informado, 0)
+        self.assertFalse(consulta.completa)
+        self.assertIsNone(calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, periodo, 20)).taxa_percentual)
+        parametros = self.cliente.get.call_args.kwargs["params"]
+        self.assertEqual(parametros["order.date_created.from"], "2027-02-28T09:15:00.000+00:00")
+
+    def test_rejeita_referencia_sem_fuso_antes_do_get(self):
+        with self.assertRaisesRegex(ValueError, "referência.*fuso horário"):
+            self.listar(referencia=REFERENCIA.replace(tzinfo=None))
+        self.cliente.get.assert_not_called()
+
     def test_rejeita_periodos_e_limites_invalidos_antes_do_get(self):
         inicio = PERIODO.inicio
         with self.assertRaises(ValueError):
@@ -104,10 +203,7 @@ class TestPedidos(unittest.TestCase):
         with self.assertRaises(ValueError):
             PeriodoConsulta(PERIODO.fim, inicio)
         with self.assertRaises(ValueError):
-            listar_pedidos(
-                VENDEDOR, PeriodoConsulta(inicio + timedelta(minutes=1), PERIODO.fim),
-                TOKEN, cliente_http=self.cliente,
-            )
+            self.listar(periodo=PeriodoConsulta(inicio + timedelta(minutes=1), PERIODO.fim))
         for opcoes in ({"limite": 0}, {"limite": 51}, {"max_paginas": True}):
             with self.subTest(opcoes=opcoes), self.assertRaises(ValueError):
                 self.listar(**opcoes)
@@ -152,7 +248,7 @@ class TestPedidos(unittest.TestCase):
 
         detalhe = consultar_pedido(101, VENDEDOR, TOKEN, cliente_http=self.cliente)
 
-        self.assertEqual(len(detalhe.itens), 3)
+        self.assertEqual(len(detalhe.itens), 4)
         self.assertEqual(detalhe.valor_total, Decimal("30.2"))
         self.assertNotIn("comprador-ficticio", repr(detalhe))
         self.cliente.get.assert_called_once_with(
@@ -190,7 +286,7 @@ class TestEnvios(unittest.TestCase):
             resposta({"id": 703, "status": "shipped"}),
         ]
 
-        pedidos = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        pedidos = pedidos_no_periodo(self.cliente)
         envios = consultar_envios_pedidos(pedidos, TOKEN, cliente_http=self.cliente)
         metricas = calcular_metricas(pedidos, envios=envios)
 
@@ -239,7 +335,7 @@ class TestEnvios(unittest.TestCase):
 
     def test_metricas_rejeitam_envios_de_outro_conjunto_de_pedidos(self):
         self.cliente.get.return_value = pagina([pedido(101)])
-        consulta = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        consulta = pedidos_no_periodo(self.cliente)
 
         with self.assertRaises(ValueError):
             calcular_metricas(consulta, envios=ConsultaEnvios((102,), (), ()))
@@ -308,7 +404,7 @@ class TestVisitasEMetricas(unittest.TestCase):
             pedido(107, status="payment_in_process"),
         ])
 
-        consulta = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        consulta = pedidos_no_periodo(self.cliente)
         metricas = calcular_metricas(consulta)
 
         self.assertEqual(metricas.pedidos_total, 7)
@@ -326,6 +422,23 @@ class TestVisitasEMetricas(unittest.TestCase):
         ))
         self.assertIsNone(metricas.entregas)
 
+    def test_preserva_linhas_identicas_sem_duplicar_o_total_do_pedido(self):
+        linha = item(quantidade=2, valor=15.1, bruto=35)
+        self.cliente.get.return_value = pagina([pedido(101, total=60.4, order_items=[linha, linha])])
+
+        consulta = pedidos_no_periodo(self.cliente)
+        metricas = calcular_metricas(consulta)
+        conversao = calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, PERIODO, 20))
+
+        itens = consulta.pedidos[0].itens
+        self.assertEqual(len(itens), 2)
+        self.assertEqual(itens[0], itens[1])
+        self.assertEqual(metricas.pedidos_pagos, 1)
+        self.assertEqual(metricas.unidades_vendidas, 4)
+        self.assertEqual(metricas.faturamento[0].faturamento_bruto, Decimal("60.4"))
+        self.assertEqual(metricas.faturamento[0].valor_bruto_sem_descontos, Decimal(70))
+        self.assertEqual(conversao.taxa_percentual, Decimal(5))
+
     def test_conversao_conta_pedidos_distintos_do_mesmo_anuncio(self):
         self.cliente.get.side_effect = [
             pagina([
@@ -337,7 +450,7 @@ class TestVisitasEMetricas(unittest.TestCase):
             self.visitas(),
         ]
 
-        pedidos = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        pedidos = pedidos_no_periodo(self.cliente)
         visitas = consultar_visitas(ANUNCIO, PERIODO, TOKEN, cliente_http=self.cliente)
         conversao = calcular_conversao(pedidos, ANUNCIO, visitas)
 
@@ -347,8 +460,8 @@ class TestVisitasEMetricas(unittest.TestCase):
 
     def test_conversao_omite_taxa_em_coleta_parcial_ou_sem_visitas(self):
         self.cliente.get.side_effect = [pagina([pedido(101)], total=3), pagina([pedido(101)])]
-        parcial = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente, max_paginas=1)
-        completa = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        parcial = pedidos_no_periodo(self.cliente, max_paginas=1)
+        completa = pedidos_no_periodo(self.cliente)
 
         self.assertFalse(calcular_metricas(parcial).consulta_completa)
         visitas_parciais = VisitasAnuncio(ANUNCIO, PERIODO, 20)
@@ -358,7 +471,7 @@ class TestVisitasEMetricas(unittest.TestCase):
 
     def test_conversao_rejeita_anuncio_ou_periodo_diferente(self):
         self.cliente.get.return_value = pagina([])
-        consulta = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        consulta = pedidos_no_periodo(self.cliente)
         outra_janela = PeriodoConsulta(PERIODO.inicio, PERIODO.fim + timedelta(days=1))
 
         for visitas in (VisitasAnuncio("MLB102", PERIODO, 1), VisitasAnuncio(ANUNCIO, outra_janela, 1)):
@@ -367,7 +480,7 @@ class TestVisitasEMetricas(unittest.TestCase):
 
     def test_conversao_com_visitas_e_sem_pedidos_pagos_e_zero(self):
         self.cliente.get.return_value = pagina([pedido(101, status="cancelled")])
-        consulta = listar_pedidos(VENDEDOR, PERIODO, TOKEN, cliente_http=self.cliente)
+        consulta = pedidos_no_periodo(self.cliente)
 
         conversao = calcular_conversao(consulta, ANUNCIO, VisitasAnuncio(ANUNCIO, PERIODO, 20))
 
