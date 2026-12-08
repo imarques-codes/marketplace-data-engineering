@@ -341,7 +341,7 @@ jobs:
         run: python -B -m src.ingestao.executar_validacao_rankings_mercado
 
       - name: Disponibilizar snapshot JSON para análise
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: snapshot-ranking-mlb
           path: artefatos_rankings/*.json
@@ -378,7 +378,7 @@ jobs:
         run: python -m unittest discover -s tests -p 'test_preparar_rankings_medallion.py' -q
 
       - name: Recuperar snapshot original confirmado
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           name: snapshot-ranking-mlb
           run-id: 48113704484
@@ -392,7 +392,7 @@ jobs:
           --saida preparacao_rankings
 
       - name: Publicar arquivos preparados para revisão
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: rankings-bronze-silver-preparados
           path: preparacao_rankings/
