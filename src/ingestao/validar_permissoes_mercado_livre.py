@@ -3,11 +3,14 @@
 from contextlib import closing
 from dataclasses import dataclass
 from enum import StrEnum
+import http.client
+import logging
 from urllib.parse import urlsplit
 
 from requests import Request
 from requests.adapters import HTTPAdapter
-from requests.exceptions import RequestException
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import HTTPError
 
 from src.ingestao._cliente_mercado_livre import (
     URL_API,
@@ -43,7 +46,7 @@ _ROTAS = {
     RecursoValidacao.VISITAS: "/items/{id}/visits/time_window",
 }
 _SITUACOES_HTTP = {
-    200: "acesso_confirmado",
+    200: "resposta_validada",
     204: "sem_conteudo",
     401: "autenticacao_recusada",
     403: "acesso_negado",
@@ -64,6 +67,29 @@ class _ForaDoEscopo(RuntimeError):
     """Eu bloqueio requisições que excedem a rota ou o limite da sonda."""
 
 
+class _DepuracaoHTTPAtiva(RuntimeError):
+    """Eu interrompo a sonda quando a depuração é ativada depois da verificação inicial."""
+
+
+def _depuracao_http_ativa():
+    conexoes = (
+        http.client.HTTPConnection,
+        http.client.HTTPSConnection,
+        HTTPConnectionPool.ConnectionCls,
+        HTTPSConnectionPool.ConnectionCls,
+    )
+    if any(conexao.debuglevel > 0 for conexao in conexoes):
+        return True
+
+    # Eu confiro os níveis efetivos por nome para incluir descendentes cujos loggers intermediários ainda não existem.
+    loggers = logging.getLogger("urllib3").manager.loggerDict.copy()
+    return any(
+        logger.isEnabledFor(logging.DEBUG)
+        for nome, logger in loggers.items()
+        if isinstance(logger, logging.Logger) and (nome == "urllib3" or nome.startswith("urllib3."))
+    )
+
+
 class _ClienteSonda:
     def __init__(self, adaptador, url_permitida):
         self._adaptador = adaptador
@@ -81,6 +107,10 @@ class _ClienteSonda:
         destino = urlsplit(requisicao.url)
         if destino.fragment or destino._replace(query="").geturl() != self._url_permitida:
             raise _ForaDoEscopo()
+
+        # Eu repito a verificação imediatamente antes do envio para detectar mudanças durante a preparação.
+        if _depuracao_http_ativa():
+            raise _DepuracaoHTTPAtiva()
 
         # Eu uso o adaptador direto para impedir redirecionamentos, autenticação implícita e cookies de sessão.
         self._enviou = True
@@ -152,26 +182,32 @@ def validar_permissao(
     if autorizacao_explicita is not True:
         return ResultadoValidacao(recurso, "aguardando_autorizacao")
 
+    if _depuracao_http_ativa():
+        return ResultadoValidacao(recurso, "depuracao_http_ativa")
+
     if type(identificador) not in (int, str) or not isinstance(token_acesso, str) or not token_acesso:
         return ResultadoValidacao(recurso, "entrada_invalida")
 
     url_permitida = URL_API + _ROTAS[recurso].format(id=identificador)
-    with closing(HTTPAdapter(max_retries=0)) as adaptador:
-        with closing(_ClienteSonda(adaptador, url_permitida)) as sonda:
-            try:
+    sonda = None
+    try:
+        with closing(HTTPAdapter(max_retries=0)) as adaptador:
+            with closing(_ClienteSonda(adaptador, url_permitida)) as sonda:
                 _sondar(recurso, identificador, token_acesso, sonda, vendedor_id=vendedor_id, periodo=periodo)
-            except _ForaDoEscopo:
-                return ResultadoValidacao(recurso, "fora_do_escopo", sonda.codigo_http)
-            except RespostaInvalidaMercadoLivre:
-                return ResultadoValidacao(recurso, "resposta_incompativel", sonda.codigo_http, False)
-            except ErroConsultaMercadoLivre:
-                return _resultado_http(recurso, sonda.codigo_http, resposta_validada=False)
-            except RequestException:
-                # Eu descarto os detalhes de falhas ocorridas durante a leitura do corpo em streaming.
-                return ResultadoValidacao(recurso, "falha_transporte", sonda.codigo_http)
-            except ValueError:
-                return ResultadoValidacao(recurso, "entrada_invalida", sonda.codigo_http)
+    except _DepuracaoHTTPAtiva:
+        return ResultadoValidacao(recurso, "depuracao_http_ativa")
+    except _ForaDoEscopo:
+        return ResultadoValidacao(recurso, "fora_do_escopo", sonda.codigo_http)
+    except RespostaInvalidaMercadoLivre:
+        return ResultadoValidacao(recurso, "resposta_incompativel", sonda.codigo_http, False)
+    except ErroConsultaMercadoLivre:
+        return _resultado_http(recurso, sonda.codigo_http, resposta_validada=False)
+    except (OSError, HTTPError):
+        # Eu devolvo apenas o código observado se a abertura, a leitura ou o fechamento do transporte falhar.
+        return ResultadoValidacao(recurso, "falha_transporte", sonda.codigo_http if sonda is not None else None)
+    except ValueError:
+        return ResultadoValidacao(recurso, "entrada_invalida", sonda.codigo_http if sonda is not None else None)
 
-            if sonda.codigo_http is None:
-                return ResultadoValidacao(recurso, "consulta_indisponivel")
-            return _resultado_http(recurso, sonda.codigo_http, resposta_validada=True)
+    if sonda.codigo_http is None:
+        return ResultadoValidacao(recurso, "consulta_indisponivel")
+    return _resultado_http(recurso, sonda.codigo_http, resposta_validada=True)

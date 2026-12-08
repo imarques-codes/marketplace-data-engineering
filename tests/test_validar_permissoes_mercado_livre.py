@@ -2,12 +2,17 @@
 
 import contextlib
 from datetime import datetime
+import http.client
 import io
+import logging
 import unittest
 from unittest.mock import Mock, patch
 from urllib.parse import parse_qs, urlsplit
 
+from requests import Request
 from requests.exceptions import ConnectionError, Timeout
+from urllib3.connectionpool import HTTPConnectionPool, HTTPSConnectionPool
+from urllib3.exceptions import ProtocolError
 
 from src.ingestao._periodo_mercado_livre import PeriodoConsulta
 from src.ingestao.validar_permissoes_mercado_livre import ResultadoValidacao, RecursoValidacao, validar_permissao
@@ -42,6 +47,17 @@ def resposta(codigo=200, dados=None):
     return retorno
 
 
+@contextlib.contextmanager
+def nivel_logger(nome, nivel):
+    logger = logging.getLogger(nome)
+    anterior = logger.level
+    logger.setLevel(nivel)
+    try:
+        yield logger
+    finally:
+        logger.setLevel(anterior)
+
+
 class TestValidarPermissoesMercadoLivre(unittest.TestCase):
     def setUp(self):
         self.adaptador = Mock(spec_set=["send", "close"])
@@ -60,7 +76,7 @@ class TestValidarPermissoesMercadoLivre(unittest.TestCase):
 
         resultado = self.sondar(recurso, identificador, **opcoes)
 
-        self.assertEqual(resultado, ResultadoValidacao(RecursoValidacao(recurso), "acesso_confirmado", 200, True))
+        self.assertEqual(resultado, ResultadoValidacao(RecursoValidacao(recurso), "resposta_validada", 200, True))
         self.fabrica.assert_called_once_with(max_retries=0)
         requisicao = self.adaptador.send.call_args.args[0]
         self.adaptador.send.assert_called_once_with(requisicao, timeout=(5, 30), verify=True, stream=True)
@@ -84,6 +100,87 @@ class TestValidarPermissoesMercadoLivre(unittest.TestCase):
             with self.subTest(falso=falso):
                 self.assertEqual(validar_permissao("anuncios", VENDEDOR, autorizacao_explicita=falso), esperado)
         self.fabrica.assert_not_called()
+        self.adaptador.send.assert_not_called()
+
+    def test_bloqueia_depuracao_de_baixo_nivel_antes_de_criar_o_transporte(self):
+        conexoes = (
+            http.client.HTTPConnection,
+            http.client.HTTPSConnection,
+            HTTPConnectionPool.ConnectionCls,
+            HTTPSConnectionPool.ConnectionCls,
+        )
+        esperado = ResultadoValidacao(RecursoValidacao.ENVIO, "depuracao_http_ativa")
+        for conexao in conexoes:
+            with self.subTest(modulo=conexao.__module__, conexao=conexao.__name__):
+                saida = io.StringIO()
+                with (
+                    patch.object(conexao, "debuglevel", 1),
+                    contextlib.redirect_stdout(saida),
+                    contextlib.redirect_stderr(saida),
+                ):
+                    resultado = self.sondar("envio", ENVIO)
+
+                self.assertEqual(resultado, esperado)
+                self.assertEqual(saida.getvalue(), "")
+        self.fabrica.assert_not_called()
+        self.adaptador.send.assert_not_called()
+
+    def test_bloqueia_debug_herdado_do_logger_raiz_para_todas_as_sondas(self):
+        saida = io.StringIO()
+        with (
+            nivel_logger("urllib3", logging.NOTSET),
+            nivel_logger("urllib3.connectionpool", logging.NOTSET),
+            self.assertNoLogs(level=logging.DEBUG),
+            contextlib.redirect_stdout(saida),
+            contextlib.redirect_stderr(saida),
+        ):
+            for recurso, identificador, opcoes in SONDAS_FICTICIAS:
+                with self.subTest(recurso=recurso):
+                    resultado = self.sondar(recurso, identificador, **opcoes)
+                    esperado = ResultadoValidacao(RecursoValidacao(recurso), "depuracao_http_ativa")
+                    self.assertEqual(resultado, esperado)
+
+        self.assertEqual(saida.getvalue(), "")
+        self.fabrica.assert_not_called()
+        self.adaptador.send.assert_not_called()
+
+    def test_bloqueia_debug_explicito_em_descendentes_do_urllib3(self):
+        for nome in ("urllib3.connectionpool", "urllib3.util.retry"):
+            with (
+                self.subTest(logger=nome),
+                nivel_logger(None, logging.WARNING),
+                nivel_logger("urllib3", logging.WARNING),
+                self.assertNoLogs(nome, level=logging.DEBUG),
+            ):
+                resultado = self.sondar("envio", ENVIO)
+                self.assertEqual(resultado, ResultadoValidacao(RecursoValidacao.ENVIO, "depuracao_http_ativa"))
+        self.fabrica.assert_not_called()
+        self.adaptador.send.assert_not_called()
+
+    def test_considera_inativo_o_debug_suprimido_pelo_logging(self):
+        self.addCleanup(logging.disable, logging.getLogger().manager.disable)
+        logging.disable(logging.DEBUG)
+
+        with nivel_logger("urllib3.connectionpool", logging.DEBUG):
+            self.verificar_compatibilidade(
+                "envio", ENVIO, {"id": ENVIO, "status": "delivered"}, f"/shipments/{ENVIO}"
+            )
+
+    def test_reconfere_depuracao_ativada_durante_a_preparacao_da_requisicao(self):
+        preparar = Request.prepare
+
+        with nivel_logger("urllib3.connectionpool", logging.WARNING) as logger:
+            def preparar_com_debug(requisicao):
+                preparada = preparar(requisicao)
+                logger.setLevel(logging.DEBUG)
+                return preparada
+
+            with patch.object(Request, "prepare", preparar_com_debug):
+                resultado = self.sondar("envio", ENVIO)
+
+        self.assertEqual(resultado, ResultadoValidacao(RecursoValidacao.ENVIO, "depuracao_http_ativa"))
+        self.fabrica.assert_called_once_with(max_retries=0)
+        self.adaptador.close.assert_called_once_with()
         self.adaptador.send.assert_not_called()
 
     def test_rejeita_entradas_invalidas_sem_enviar_get(self):
@@ -250,12 +347,19 @@ class TestValidarPermissoesMercadoLivre(unittest.TestCase):
 
     def test_sanitiza_falhas_de_rede_e_de_leitura_do_corpo(self):
         retorno = resposta()
-        detalhe_privado = f"{TOKEN_FICTICIO} comprador-ficticio@example.invalid"
+        detalhe_privado = (
+            f"{TOKEN_FICTICIO} https://api.mercadolibre.com/shipments/{ENVIO} "
+            '{"comprador": "comprador-ficticio@example.invalid"}'
+        )
         retorno.json.side_effect = ConnectionError(detalhe_privado)
         self.adaptador.send.side_effect = [Timeout(detalhe_privado), retorno]
         saida = io.StringIO()
 
-        with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(saida):
+        with (
+            contextlib.redirect_stdout(saida),
+            contextlib.redirect_stderr(saida),
+            self.assertNoLogs(level=logging.INFO),
+        ):
             timeout = self.sondar("envio", ENVIO)
             falha_leitura = self.sondar("envio", ENVIO)
 
@@ -263,6 +367,23 @@ class TestValidarPermissoesMercadoLivre(unittest.TestCase):
         self.assertEqual(falha_leitura, ResultadoValidacao(RecursoValidacao.ENVIO, "falha_transporte", 200))
         self.assertEqual(saida.getvalue(), "")
         retorno.close.assert_called_once_with()
+
+    def test_sanitiza_falha_ao_fechar_resposta(self):
+        retorno = resposta(dados={"id": ENVIO, "status": "delivered"})
+        retorno.close.side_effect = ProtocolError(f"{TOKEN_FICTICIO} /shipments/{ENVIO} corpo_ficticio")
+        self.adaptador.send.return_value = retorno
+        saida = io.StringIO()
+
+        with (
+            contextlib.redirect_stdout(saida),
+            contextlib.redirect_stderr(saida),
+            self.assertNoLogs(level=logging.INFO),
+        ):
+            resultado = self.sondar("envio", ENVIO)
+
+        self.assertEqual(resultado, ResultadoValidacao(RecursoValidacao.ENVIO, "falha_transporte", 200))
+        self.assertEqual(saida.getvalue(), "")
+        self.adaptador.close.assert_called_once_with()
 
     def test_bloqueia_saida_da_rota_ou_requisicao_adicional(self):
         def tentar_fora_da_rota(identificador, token_acesso, *, cliente_http):
