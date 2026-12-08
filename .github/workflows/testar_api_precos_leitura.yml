@@ -173,7 +173,7 @@ jobs:
 
           print(f"Outros tipos: {outros}")
 
-          # Consulto somente um produto do catalogo.
+          # Consulto no maximo cinco produtos do catalogo.
           produtos = [
               item for item in dados["content"]
               if isinstance(item, dict)
@@ -182,8 +182,11 @@ jobs:
               and re.fullmatch(r"MLB[0-9]+", item["id"])
           ]
 
-          if produtos:
-              produto_id = produtos[0]["id"]
+          precos_encontrados = 0
+          produtos_consultados = 0
+
+          for destaque in produtos[:5]:
+              produto_id = destaque["id"]
 
               try:
                   detalhe = requests.get(
@@ -196,94 +199,49 @@ jobs:
                       allow_redirects=False,
                   )
               except requests.RequestException:
-                  raise SystemExit(
-                      "Falha na consulta do produto."
-                  ) from None
+                  print("Falha de comunicacao. Consultas interrompidas.")
+                  break
 
-              print(f"Consulta de produto: HTTP {detalhe.status_code}")
+              produtos_consultados += 1
+              print(f"Produto {produtos_consultados}: HTTP {detalhe.status_code}")
 
-              if detalhe.status_code == 200:
-                  try:
-                      produto = detalhe.json()
-                  except ValueError:
-                      raise SystemExit(
-                          "Resposta de produto invalida."
-                      ) from None
+              if detalhe.status_code in (401, 403, 429):
+                  print("Acesso restrito ou limite atingido. Encerrando.")
+                  break
 
-                  vencedor = produto.get("buy_box_winner")
-                  if isinstance(vencedor, dict):
-                      preco = vencedor.get("price")
-                      moeda = vencedor.get("currency_id")
+              if detalhe.status_code != 200:
+                  continue
 
-                      if (
-                          type(preco) in (int, float)
-                          and preco > 0
-                          and moeda == "BRL"
-                      ):
-                          print(f"Preco vencedor: R$ {preco:.2f}")
-                      else:
-                          print("Preco vencedor indisponivel.")
-                  else:
-                      print("Produto sem oferta vencedora.")
-              else:
-                  print("Detalhes do produto indisponiveis.")
-          else:
-              print("Nenhum produto de catalogo elegivel.")
-
-          # Testo a leitura de um User Product do ranking.
-          produtos_vendedor = [
-              item["id"]
-              for item in dados["content"]
-              if isinstance(item, dict)
-              and item.get("type") == "USER_PRODUCT"
-              and isinstance(item.get("id"), str)
-              and re.fullmatch(r"MLBU[0-9]+", item["id"])
-          ]
-
-          if produtos_vendedor:
               try:
-                  resposta_up = requests.get(
-                      "https://api.mercadolibre.com/user-products/"
-                      + produtos_vendedor[0],
-                      headers={
-                          "Authorization": f"Bearer {acesso}",
-                          "Accept": "application/json",
-                      },
-                      timeout=(5, 20),
-                      allow_redirects=False,
-                  )
-              except requests.RequestException:
-                  raise SystemExit(
-                      "Falha de comunicacao ao consultar User Product."
-                  ) from None
+                  produto = detalhe.json()
+              except ValueError:
+                  print("Resposta JSON invalida.")
+                  continue
 
-              print(
-                  f"Consulta USER_PRODUCT: HTTP {resposta_up.status_code}"
-              )
+              if not isinstance(produto, dict):
+                  print("Estrutura de produto inesperada.")
+                  continue
 
-              if resposta_up.status_code == 200:
-                  try:
-                      dados_up = resposta_up.json()
-                  except ValueError:
-                      raise SystemExit(
-                          "Resposta USER_PRODUCT invalida."
-                      ) from None
+              vencedor = produto.get("buy_box_winner")
 
-                  if not isinstance(dados_up, dict):
-                      raise SystemExit(
-                          "Estrutura USER_PRODUCT inesperada."
-                      )
+              if not isinstance(vencedor, dict):
+                  print("Produto sem oferta vencedora.")
+                  continue
 
-                  print(
-                      "Campos disponiveis: "
-                      + ", ".join(sorted(dados_up.keys()))
-                  )
+              preco = vencedor.get("price")
+              moeda = vencedor.get("currency_id")
+
+              if (
+                  type(preco) in (int, float)
+                  and 0 < preco < 1000000000
+                  and moeda == "BRL"
+              ):
+                  precos_encontrados += 1
+                  print(f"Preco encontrado: R$ {preco:.2f}")
               else:
-                  print(
-                      "USER_PRODUCT indisponivel para este acesso."
-                  )
-          else:
-              print("Nenhum USER_PRODUCT elegivel.")
+                  print("Preco indisponivel ou invalido.")
 
+          print(f"Produtos consultados: {produtos_consultados}")
+          print(f"Precos validos encontrados: {precos_encontrados}")
           print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
           PY
