@@ -1,4 +1,4 @@
-"""Transporte compartilhado pelas consultas de leitura do Mercado Livre."""
+"""Eu centralizo o transporte das consultas de leitura do Mercado Livre."""
 
 import re
 from datetime import datetime, timezone
@@ -8,6 +8,7 @@ from time import sleep
 from requests.exceptions import RequestException, Timeout
 
 
+# Eu concentro aqui os limites de conexão e de novas tentativas.
 URL_API = "https://api.mercadolibre.com"
 TIMEOUT = (5, 30)
 MAX_ESPERA_RETRY_AFTER = 5
@@ -26,10 +27,11 @@ class ErroConsultaMercadoLivre(RuntimeError):
 
 
 class RespostaInvalidaMercadoLivre(ErroConsultaMercadoLivre):
-    """A resposta do Mercado Livre não corresponde ao contrato da consulta."""
+    """Eu sinalizo respostas que não correspondem ao contrato da consulta."""
 
 
 def _espera_retry_after(valor):
+    # Eu descarto valores que não representam um prazo de espera válido.
     if not isinstance(valor, str):
         return None
 
@@ -45,12 +47,14 @@ def _espera_retry_after(valor):
     except (ValueError, OverflowError):
         return None
 
+    # Eu só permito a repetição quando a espera permanece dentro do limite definido.
     if segundos <= MAX_ESPERA_RETRY_AFTER:
         return segundos
     return None
 
 
 def _requisitar(cliente_http, caminho, cabecalhos, parametros):
+    # Eu utilizo somente GET e desativo redirecionamentos para preservar a autorização.
     try:
         return cliente_http.get(
             URL_API + caminho,
@@ -64,18 +68,20 @@ def _requisitar(cliente_http, caminho, cabecalhos, parametros):
     except RequestException:
         mensagem = "Falha de comunicação com o Mercado Livre."
 
-    # A exceção original pode guardar URL, cabeçalhos e corpo HTTP.
+    # Eu descarto detalhes da falha de rede que poderiam revelar cabeçalhos ou credenciais.
     raise ErroConsultaMercadoLivre(mensagem)
 
 
 def obter_json(caminho, token_acesso, *, cliente_http, parametros=None):
-    """Usa um cliente compatível com Session.get que preserve o cabeçalho Authorization."""
+    """Eu consulto a API com um cliente compatível com Session.get e token no cabeçalho."""
+    # Eu rejeito tokens ausentes ou com caracteres incompatíveis com o cabeçalho HTTP.
     if not isinstance(token_acesso, str) or not re.fullmatch(
         r"[A-Za-z0-9._~+/\-]+=*", token_acesso
     ):
         raise ValueError("Access Token ausente ou inválido.")
 
     cabecalhos = {"Authorization": f"Bearer {token_acesso}", "Accept": "application/json"}
+    # Eu permito no máximo uma repetição controlada após um HTTP 429.
     for tentativa in range(2):
         resposta = _requisitar(cliente_http, caminho, cabecalhos, parametros)
         codigo = resposta.status_code
@@ -89,10 +95,12 @@ def obter_json(caminho, token_acesso, *, cliente_http, parametros=None):
             break
         sleep(espera)
 
+    # Eu interrompo a consulta quando o servidor não retorna HTTP 200.
     if codigo != 200:
         mensagem = MENSAGENS_HTTP.get(codigo, "Resposta HTTP inesperada do Mercado Livre.")
         raise ErroConsultaMercadoLivre(mensagem, codigo_http=codigo)
 
+    # Eu valido o JSON sem registrar o corpo da resposta.
     try:
         conteudo = resposta.json()
     except ValueError:

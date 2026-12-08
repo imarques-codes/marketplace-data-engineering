@@ -1,4 +1,4 @@
-"""Consultas de anúncios do vendedor no Mercado Livre Brasil."""
+"""Eu consulto anúncios do vendedor no Mercado Livre Brasil."""
 
 import re
 from dataclasses import dataclass, field
@@ -14,7 +14,7 @@ PADRAO_USER_PRODUCT = re.compile(r"MLBU[0-9]+")
 
 @dataclass(frozen=True)
 class PaginaAnuncios:
-    """IDs a partir do offset solicitado e indicação de que a busca atingiu o total informado."""
+    """Eu retorno os IDs encontrados e informo se a busca foi completa."""
 
     ids: tuple[str, ...]
     total: int
@@ -49,6 +49,7 @@ def _id_positivo(valor):
 
 
 def _quantidade_disponivel(dados):
+    # Eu diferencio saldo zero de quantidade não informada.
     quantidade = dados.get("available_quantity")
     if quantidade is not None and (type(quantidade) is not int or quantidade < 0):
         raise RespostaInvalidaMercadoLivre("Quantidade disponível inválida no anúncio.")
@@ -63,7 +64,7 @@ def _user_product_id(dados):
 
 
 def consultar_vendedor(token_acesso, *, cliente_http) -> int:
-    """Retorna apenas o identificador da conta autenticada."""
+    """Eu retorno apenas o identificador da conta autenticada."""
     dados = obter_json("/users/me", token_acesso, cliente_http=cliente_http)
     vendedor_id = dados.get("id")
     if not _id_positivo(vendedor_id):
@@ -74,10 +75,8 @@ def consultar_vendedor(token_acesso, *, cliente_http) -> int:
 def listar_anuncios(
     vendedor_id, token_acesso, *, cliente_http, limite=50, max_paginas=10, offset=0
 ) -> PaginaAnuncios:
-    """Lista IDs até atingir o total, o máximo de páginas ou a janela de 1000 anúncios.
-
-    ``proximo_offset`` permite continuar uma busca parcial dentro dessa janela.
-    """
+    """Eu listo IDs até o limite permitido e informo o próximo offset quando possível."""
+    # Eu valido os limites antes de iniciar a paginação para evitar consultas excessivas.
     if not _id_positivo(vendedor_id):
         raise ValueError("Identificador de vendedor inválido.")
     if type(limite) is not int or not 1 <= limite <= LIMITE_BUSCA:
@@ -90,6 +89,7 @@ def listar_anuncios(
     ids = []
     vistos = set()
     caminho = f"/users/{vendedor_id}/items/search"
+    # Eu percorro somente a janela de offset aceita nesta primeira etapa.
     for _ in range(max_paginas):
         limite_pagina = min(limite, JANELA_BUSCA - offset)
         dados = obter_json(
@@ -121,6 +121,7 @@ def listar_anuncios(
         if not resultados or proximo_offset > total:
             raise RespostaInvalidaMercadoLivre("A listagem de anúncios retornou uma página inconsistente.")
 
+        # Eu rejeito IDs malformados ou repetidos para evitar dados inconsistentes.
         for identificador in resultados:
             if not _id_compativel(identificador, PADRAO_ANUNCIO) or identificador in vistos:
                 raise RespostaInvalidaMercadoLivre("A listagem contém um ID inválido ou repetido.")
@@ -137,7 +138,7 @@ def listar_anuncios(
 
 
 def consultar_anuncio(anuncio_id, token_acesso, *, cliente_http) -> Anuncio:
-    """Retorna os campos do anúncio usados pelas consultas desta etapa."""
+    """Eu retorno somente os campos do anúncio necessários nesta etapa."""
     if not _id_compativel(anuncio_id, PADRAO_ANUNCIO):
         raise ValueError("Identificador de anúncio inválido para o site MLB.")
 
@@ -151,6 +152,7 @@ def consultar_anuncio(anuncio_id, token_acesso, *, cliente_http) -> Anuncio:
     if any(valor is not None and not isinstance(valor, str) for valor in (titulo, status)):
         raise RespostaInvalidaMercadoLivre("Campos de texto inválidos no detalhe do anúncio.")
 
+    # Eu valido cada variação antes de construir a representação reduzida do anúncio.
     dados_variacoes = dados.get("variations", [])
     if not isinstance(dados_variacoes, list):
         raise RespostaInvalidaMercadoLivre("Estrutura de variações inválida no anúncio.")

@@ -14,12 +14,14 @@ from src.ingestao.consultar_anuncios import consultar_anuncio, consultar_vendedo
 from src.ingestao.consultar_estoque import consultar_estoque, consultar_estoque_user_product
 
 
+# Eu utilizo apenas dados fictícios para testar as consultas sem credenciais reais.
 TOKEN = "token_ficticio"
 VENDEDOR_ID = 123
 ANUNCIO_ID = "MLB101"
 API = "https://api.mercadolibre.com"
 
 
+# Eu simulo respostas HTTP sem estabelecer conexões de rede.
 def resposta(dados=None, *, codigo=200, cabecalhos=None):
     resultado = Mock(spec_set=["status_code", "headers", "json"])
     resultado.status_code = codigo
@@ -36,6 +38,7 @@ def anuncio(**campos):
     return resposta({"id": ANUNCIO_ID, "seller_id": VENDEDOR_ID, **campos})
 
 
+# Eu verifico identidade, paginação e validações dos dados de anúncios.
 class TestConsultasAnuncios(unittest.TestCase):
     def setUp(self):
         self.cliente = Mock(spec_set=["get"])
@@ -168,6 +171,7 @@ class TestConsultasAnuncios(unittest.TestCase):
         self.cliente.get.assert_not_called()
 
 
+# Eu cubro os modelos de estoque e preservo a diferença entre zero e ausência.
 class TestConsultasEstoque(unittest.TestCase):
     def setUp(self):
         self.cliente = Mock(spec_set=["get"])
@@ -293,6 +297,7 @@ class TestConsultasEstoque(unittest.TestCase):
                 consultar_estoque_user_product("MLBU11", TOKEN, cliente_http=self.cliente)
 
 
+# Eu verifico limites HTTP, novas tentativas e proteção das credenciais.
 class TestTransporteMercadoLivre(unittest.TestCase):
     def setUp(self):
         self.cliente = Mock(spec_set=["get"])

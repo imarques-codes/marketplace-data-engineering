@@ -1,4 +1,4 @@
-"""Leitura de disponibilidade de anúncios e de estoque por localização."""
+"""Eu consulto disponibilidade de anúncios e estoque por localização."""
 
 from dataclasses import dataclass
 
@@ -21,7 +21,7 @@ class EstoqueUserProduct:
 
     @property
     def multiorigem(self) -> bool:
-        """Indica se a resposta contém estoque em depósitos do vendedor."""
+        """Eu identifico se há estoque em depósitos do vendedor."""
         return any(local.tipo == "seller_warehouse" for local in self.locais)
 
 
@@ -35,7 +35,8 @@ class EstoqueAnuncio:
 
     @property
     def modelo(self) -> str:
-        """Identifica o modelo observado para este anúncio."""
+        """Eu identifico o modelo de estoque observado no anúncio."""
+        # Eu priorizo o modelo multiorigem quando encontro depósitos do vendedor.
         if any(estoque.multiorigem for estoque in self.user_products):
             return "multiorigem"
         if self.user_products:
@@ -46,7 +47,7 @@ class EstoqueAnuncio:
 
 
 def consultar_estoque_user_product(user_product_id, token_acesso, *, cliente_http) -> EstoqueUserProduct:
-    """Retorna as quantidades e os identificadores de localização informados pelo recurso de estoque."""
+    """Eu retorno as quantidades e os identificadores de cada localização informada."""
     if not isinstance(user_product_id, str) or not PADRAO_USER_PRODUCT.fullmatch(user_product_id):
         raise ValueError("Identificador de User Product inválido para o site MLB.")
 
@@ -58,6 +59,7 @@ def consultar_estoque_user_product(user_product_id, token_acesso, *, cliente_htt
         raise RespostaInvalidaMercadoLivre("Estrutura de estoque inválida no User Product.")
 
     estoque = []
+    # Eu mantenho cada localização separada para não somar estoques incompatíveis.
     for local in locais:
         if not isinstance(local, dict):
             raise RespostaInvalidaMercadoLivre("Estrutura de localização de estoque inválida.")
@@ -80,14 +82,16 @@ def consultar_estoque_user_product(user_product_id, token_acesso, *, cliente_htt
 
 
 def consultar_estoque(anuncio_id, vendedor_id, token_acesso, *, cliente_http) -> EstoqueAnuncio:
-    """Lê a disponibilidade do anúncio e os estoques dos User Products vinculados."""
+    """Eu leio a disponibilidade do anúncio e os estoques vinculados aos User Products."""
     if type(vendedor_id) is not int or vendedor_id <= 0:
         raise ValueError("Identificador de vendedor inválido.")
 
     anuncio = consultar_anuncio(anuncio_id, token_acesso, cliente_http=cliente_http)
+    # Eu verifico a titularidade do anúncio antes de consultar seus User Products.
     if anuncio.vendedor_id != vendedor_id:
         raise ValueError("O anúncio não pertence ao vendedor informado.")
 
+    # Eu evito consultar mais de uma vez o mesmo User Product.
     identificadores = dict.fromkeys(
         variacao.user_product_id for variacao in anuncio.variacoes if variacao.user_product_id
     )
