@@ -15,10 +15,9 @@ on:
 permissions:
   contents: read
 
-# Grupo exclusivo dos testes de preços.
-# Não interfere no grupo OAuth da produção.
+# Eu separo a fila da sonda de anúncios da fila do experimento de preços.
 concurrency:
-  group: marketplace-precos-teste
+  group: ${{ github.ref == 'refs/heads/etapa-4-validacao-anuncios' && 'marketplace-validacao-anuncios' || 'marketplace-precos-teste' }}
   cancel-in-progress: false
 
 jobs:
@@ -302,3 +301,38 @@ jobs:
                   print("Nenhum ITEM com identificador compativel.")
           print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
           PY
+
+  validar_anuncios_etapa_4:
+    name: Validar leitura de anúncios do vendedor
+    # Eu exijo a confirmação literal na branch de desenvolvimento e bloqueio reexecuções da mesma solicitação.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'imarques-codes/marketplace-data-engineering' &&
+      github.ref == 'refs/heads/etapa-4-validacao-anuncios' &&
+      github.run_attempt == '1' &&
+      inputs.categoria == 'AUTORIZO_SONDA_ANUNCIOS_ETAPA_4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      - name: Baixar o código da validação
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Preparar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Instalar dependências do projeto
+        run: python -m pip install --disable-pip-version-check --quiet -r requirements.txt
+
+      - name: Executar uma sonda de anúncios
+        env:
+          AUTORIZACAO_SONDA_ANUNCIOS: ${{ inputs.categoria }}
+          MERCADO_LIVRE_SELLER_ID: ${{ secrets.MERCADO_LIVRE_SELLER_ID }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+          CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
+        run: python -B -m src.ingestao.executar_validacao_anuncios
