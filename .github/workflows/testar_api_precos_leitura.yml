@@ -18,7 +18,7 @@ permissions:
 # Grupo exclusivo dos testes de preços.
 # Não interfere no grupo OAuth da produção.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/feature/rankings-bronze-silver' && 'marketplace-rankings-preparacao' || github.ref == 'refs/heads/feature/historico-rankings-mlb' && 'marketplace-ranking-historico' || github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' && 'marketplace-ranking-inteligencia' || 'marketplace-precos-teste' }}
+  group: ${{ github.ref == 'refs/heads/feature/rankings-bronze-databricks' && 'marketplace-rankings-bronze-upload' || github.ref == 'refs/heads/feature/rankings-bronze-silver' && 'marketplace-rankings-preparacao' || github.ref == 'refs/heads/feature/historico-rankings-mlb' && 'marketplace-ranking-historico' || github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' && 'marketplace-ranking-inteligencia' || 'marketplace-precos-teste' }}
   cancel-in-progress: false
 
 jobs:
@@ -398,3 +398,49 @@ jobs:
           path: preparacao_rankings/
           if-no-files-found: error
           retention-days: 7
+
+  enviar_ranking_bronze_databricks:
+    name: Enviar snapshot verificado para Bronze Databricks
+    # Eu reservo esta escrita ao despacho manual explícito da branch de upload.
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'imarques-codes/marketplace-data-engineering' &&
+      github.ref == 'refs/heads/feature/rankings-bronze-databricks' &&
+      github.run_attempt == '1' &&
+      inputs.categoria == 'AUTORIZO_ENVIO_BRONZE_RANKINGS_V1'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+      actions: read
+
+    steps:
+      - name: Baixar código da branch autorizada
+        uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+
+      - name: Configurar Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Validar testes offline sem credenciais
+        run: |
+          python -m unittest discover -s tests -p 'test_preparar_rankings_medallion.py' -q
+          python -m unittest discover -s tests -p 'test_enviar_ranking_bronze_databricks.py' -q
+
+      - name: Recuperar snapshot oficial previamente validado
+        uses: actions/download-artifact@v7
+        with:
+          name: snapshot-ranking-mlb
+          run-id: 48113704484
+          github-token: ${{ github.token }}
+          path: snapshot_entrada
+
+      - name: Enviar exclusivamente snapshot para Volume Bronze
+        env:
+          AUTORIZACAO_ENVIO_RANKING: ${{ inputs.categoria }}
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+        run: python -B -m src.ingestao.enviar_ranking_bronze_databricks
