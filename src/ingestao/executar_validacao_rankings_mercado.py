@@ -164,7 +164,7 @@ def _executar(agora=None):
         return _resultado("depuracao_http_ativa")
     host = os.getenv("DATABRICKS_HOST", "")
     if (
-        re.fullmatch(r"https://[a-z0-9-]+\\.cloud\\.databricks\\.com/?", host) is None
+        re.fullmatch(r"https://[a-z0-9-]+\.cloud\.databricks\.com/?", host) is None
         or not os.getenv("DATABRICKS_TOKEN")
         or not os.getenv("CHAVE_CRIPTOGRAFIA_OAUTH")
     ):
