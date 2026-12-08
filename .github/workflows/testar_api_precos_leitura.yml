@@ -243,5 +243,62 @@ jobs:
 
           print(f"Produtos consultados: {produtos_consultados}")
           print(f"Precos validos encontrados: {precos_encontrados}")
+
+          # Testo um anuncio individual se nao houver PRODUCT.
+          if not produtos:
+              itens = [
+                  item["id"]
+                  for item in dados["content"]
+                  if isinstance(item, dict)
+                  and item.get("type") == "ITEM"
+                  and isinstance(item.get("id"), str)
+                  and re.fullmatch(r"MLB[0-9]+", item["id"])
+              ]
+
+              print(f"ITEMs com identificador compativel: {len(itens)}")
+
+              if itens:
+                  try:
+                      resposta_item = requests.get(
+                          f"https://api.mercadolibre.com/items/{itens[0]}",
+                          headers={
+                              "Authorization": f"Bearer {acesso}",
+                              "Accept": "application/json",
+                          },
+                          timeout=(5, 20),
+                          allow_redirects=False,
+                      )
+                  except requests.RequestException:
+                      print("Falha de comunicacao ao consultar ITEM.")
+                  else:
+                      print(f"Consulta ITEM: HTTP {resposta_item.status_code}")
+
+                      if resposta_item.status_code == 200:
+                          try:
+                              dados_item = resposta_item.json()
+                          except ValueError:
+                              print("Resposta ITEM invalida.")
+                          else:
+                              if isinstance(dados_item, dict):
+                                  preco = dados_item.get("price")
+                                  moeda = dados_item.get("currency_id")
+
+                                  if (
+                                      type(preco) in (int, float)
+                                      and 0 < preco < 1000000000
+                                      and moeda == "BRL"
+                                  ):
+                                      print(f"Preco do anuncio: R$ {preco:.2f}")
+                                  else:
+                                      print("Preco do anuncio indisponivel.")
+                              else:
+                                  print("Estrutura ITEM inesperada.")
+
+                      elif resposta_item.status_code in (401, 403, 429):
+                          print("Acesso restrito ou limite atingido. Nao repetir.")
+                      else:
+                          print("Detalhes do anuncio indisponiveis.")
+              else:
+                  print("Nenhum ITEM com identificador compativel.")
           print("Nenhum token exibido. Nenhum arquivo OAuth alterado.")
           PY
