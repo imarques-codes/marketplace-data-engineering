@@ -18,7 +18,7 @@ permissions:
 # Grupo exclusivo dos testes de preços.
 # Não interfere no grupo OAuth da produção.
 concurrency:
-  group: ${{ github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' && 'marketplace-ranking-inteligencia' || 'marketplace-precos-teste' }}
+  group: ${{ github.ref == 'refs/heads/feature/historico-rankings-mlb' && 'marketplace-ranking-historico' || github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' && 'marketplace-ranking-inteligencia' || 'marketplace-precos-teste' }}
   cancel-in-progress: false
 
 jobs:
@@ -304,14 +304,14 @@ jobs:
           PY
 
   validar_ranking_mercado_mlb:
-    name: Validar ranking de mercado MLB
+    name: Registrar snapshot do ranking MLB
     # Eu exijo a branch e a confirmação manual para isolar a sonda de inteligência de mercado.
     if: >-
       github.event_name == 'workflow_dispatch' &&
       github.repository == 'imarques-codes/marketplace-data-engineering' &&
-      github.ref == 'refs/heads/feature/inteligencia-mercado-mlb' &&
+      github.ref == 'refs/heads/feature/historico-rankings-mlb' &&
       github.run_attempt == '1' &&
-      inputs.categoria == 'AUTORIZO_RANKING_MERCADO_MLB_V1'
+      inputs.categoria == 'AUTORIZO_SNAPSHOT_RANKINGS_MLB_V1'
     runs-on: ubuntu-latest
     timeout-minutes: 6
 
@@ -332,10 +332,18 @@ jobs:
       - name: Validar testes offline de rankings
         run: python -m unittest discover -s tests -p 'test_*rankings_mercado.py' -q
 
-      - name: Executar uma sonda de ranking MLB
+      - name: Consultar e registrar snapshot do ranking MLB
         env:
           AUTORIZACAO_RANKING_MERCADO: ${{ inputs.categoria }}
           DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
           DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
           CHAVE_CRIPTOGRAFIA_OAUTH: ${{ secrets.CHAVE_CRIPTOGRAFIA_OAUTH }}
         run: python -B -m src.ingestao.executar_validacao_rankings_mercado
+
+      - name: Disponibilizar snapshot JSON para análise
+        uses: actions/upload-artifact@v4
+        with:
+          name: snapshot-ranking-mlb
+          path: artefatos_rankings/*.json
+          if-no-files-found: error
+          retention-days: 7
