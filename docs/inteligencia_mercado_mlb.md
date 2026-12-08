@@ -60,3 +60,20 @@ A sonda usa o Access Token da última revisão OAuth confirmada no Databricks, s
 O retorno agrega `situacao`, `codigo_http`, `resposta_compativel`, `quantidade_posicoes` e contagem dos tipos `ITEM`, `PRODUCT` e `USER_PRODUCT`. Não registra tokens, identificadores individuais ou corpos HTTP.
 
 Uma resposta `resposta_validada` com HTTP `200` comprova somente essa categoria e esse momento. `ranking_indisponivel`, `acesso_negado`, `token_expirado` e `resposta_incompativel` exigem diagnóstico antes de qualquer nova tentativa. Não use **Re-run jobs** nem repita a sonda automaticamente.
+
+## Captura do primeiro snapshot — branch de histórico
+
+A implementação de histórico está isolada na branch `feature/historico-rankings-mlb`. Ela utiliza a mesma categoria previamente validada com HTTP 200 (`MLB432825`) e mantém **um único GET à API de rankings** por execução manual.
+
+1. Acesse **Actions → Testar API Precos - Somente Leitura → Run workflow**.
+2. Selecione `feature/historico-rankings-mlb`.
+3. Informe exatamente `AUTORIZO_SNAPSHOT_RANKINGS_MLB_V1` no campo `categoria`, utilizado aqui apenas como autorização literal.
+4. Execute uma única vez. Os testes offline bloqueiam a consulta em caso de falha.
+5. No job **Registrar snapshot do ranking MLB**, consulte a etapa **Consultar e registrar snapshot do ranking MLB**.
+6. Após o sucesso, descarregue o artefato `snapshot-ranking-mlb` na página da execução.
+
+O artefato contém um único JSON com a categoria, data e hora em UTC, metadados de cobertura, tipo, ID e posição de cada entrada. É armazenado pelo GitHub Actions com retenção configurada de **sete dias**; não é enviado automaticamente ao Databricks nem incorporado à `main`.
+
+O script exige a revisão OAuth confirmada e válida por mais de dez minutos, não renova credenciais, bloqueia redirecionamentos e usa HTTPS sem proxies. Uma falha de escrita não produz falso sucesso. O arquivo só é criado após a validação do GET e da estrutura do ranking. A sonda não imprime identificadores, tokens ou corpos de resposta.
+
+O snapshot é uma **observação pontual** de uma categoria, não um histórico longitudinal ou cobertura de todo o marketplace. A etapa seguinte deverá automatizar coletas por categorias folha autorizadas e construir a ingestão Bronze no Databricks com idempotência, controle de cobertura e observabilidade.
